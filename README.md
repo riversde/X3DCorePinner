@@ -73,7 +73,7 @@ Use **Frame analysis** in a real match, once with protection paused and once wit
 
 ## FAQ
 
-**Is it safe with anti-cheat?** The game process is never opened or modified, and anti-cheat services are on a built-in skip list. The app only changes the CPU affinity of *other* apps you listed, which is the same thing Task Manager's "Set affinity" does.
+**Is it safe with anti-cheat?** The game process and everything it starts are never opened or modified, and anti-cheat services, Windows security, the Xbox app / Gaming Services and Call of Duty helper processes are on a built-in skip list (they are ignored even if you add them to Background apps). The app only changes the CPU affinity of *other* apps you listed, which is the same thing Task Manager's "Set affinity" does.
 
 **What if X3D Core Pinner crashes while a game runs?** The pinned apps stay on the frequency CCD until each of them restarts. To put them back immediately, open X3D Core Pinner again and press *Emergency restore*.
 

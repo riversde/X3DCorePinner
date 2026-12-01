@@ -12,7 +12,7 @@ Check(cfg.BackgroundApps.SequenceEqual(new[] { "chrome.exe", "discord.exe" }), "
 Check(cfg.IntervalSeconds == 2, "interval clamped");
 var def = AppConfig.CreateDefault(); def.Normalize();
 Check(def.Games.Count > 10 && def.BackgroundApps.Count > 30, $"defaults: {def.Games.Count} games, {def.BackgroundApps.Count} apps");
-Check(!def.BackgroundApps.Any(a => PinningEngine.ProtectedNames.Contains(Path.GetFileNameWithoutExtension(a))), "no protected names in default apps");
+Check(!def.BackgroundApps.Any(a => PinningEngine.IsProtected(a)), "no protected names in default apps");
 
 var clone = def.Clone(); clone.Games.Add("zzz.exe");
 Check(!def.Games.Contains("zzz.exe") && clone.BackgroundApps.Count == def.BackgroundApps.Count, "Clone is a deep copy");
@@ -54,6 +54,40 @@ Check(CommandLine.FindCommand(Array.Empty<string>()) == null, "no args -> UI sta
 Check(CommandLine.FindCommand(new[] { "--tray" }) == null, "--tray -> UI start");
 Check(CommandLine.FindCommand(new[] { "--tray", " --SHUTDOWN " }) == "--shutdown", "--shutdown detected (case/space-insensitive)");
 Check(CommandLine.FindCommand(new[] { "--cleanup" }) == "--cleanup", "--cleanup detected");
+
+// 7. Built-in never-touch list (Xbox / Gaming Services, CoD, security)
+foreach (var n in new[] { "XboxPcAppCE.exe", "xboxpcappft.exe", "XboxPcTray", "xboxservice.exe", "gamingservices.exe", "gamingservicesnet",
+                          "xgamehelper.exe", "cod25-cod.exe", "cod24-cod", "COD-cod.exe", "codbrokerservice.exe", "codcrashhandler.exe",
+                          "bootstrapper.exe", "bootstrapperCrashHandler.exe", "lsaiso.exe", "secure system.exe", "sppsvc.exe",
+                          "MpDefenderCoreService.exe", "DefenderAiPlatformHost.exe", "TrustedInstaller.exe", "TiWorker.exe", "atvi-randgrid_sc.exe" })
+    Check(PinningEngine.IsProtected(n), $"protected: {n}");
+foreach (var n in new[] { "chrome.exe", "discord", "msedgewebview2.exe", "steam.exe", "cod.exe", "codex.exe", "xbox.exe", "", null })
+    Check(!PinningEngine.IsProtected(n), $"not protected: {n ?? "(null)"}");
+
+// 8. Original-mask resolution: an inherited pinned mask is restored to all cores
+const ulong all = 0xFFFFFFFF, freq = 0xFFFF0000, custom = 0x0000000F;
+Check(PinningEngine.ResolveOriginalMask(all, freq, all) == all, "original all cores kept");
+Check(PinningEngine.ResolveOriginalMask(freq, freq, all) == all, "inherited pinned mask -> all cores");
+Check(PinningEngine.ResolveOriginalMask(custom, freq, all) == custom, "custom user mask kept");
+Check(PinningEngine.ResolveOriginalMask(0, freq, all) == all, "unreadable mask -> all cores");
+
+// 9. Game process tree: children and grandchildren of the game are excluded
+var parents = new Dictionary<int, int>
+{
+    [100] = 50,   // cod.exe (launched by gamingservices)
+    [101] = 100,  // cod25-cod.exe
+    [102] = 101,  // codCrashHandler
+    [103] = 102,  // grandchild
+    [200] = 60,   // chrome.exe (unrelated)
+    [201] = 200,  // chrome child
+    [300] = 300,  // self-parented (guard)
+    [301] = 4,    // child of System
+};
+var tree = ProcessTree.Descendants(parents, new[] { 100 });
+Check(tree.SetEquals(new[] { 100, 101, 102, 103 }), "game tree: " + string.Join(",", tree.OrderBy(x => x)));
+Check(ProcessTree.Descendants(parents, Array.Empty<int>()).Count == 0, "no game -> empty tree");
+var live = ProcessTree.SnapshotParents();
+Check(live.ContainsKey(Environment.ProcessId), $"live Toolhelp snapshot has this process ({live.Count} processes)");
 
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
 return fails;

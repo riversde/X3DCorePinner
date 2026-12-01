@@ -1,0 +1,95 @@
+// X3D Core Pinner - Copyright (c) 2026 PR FRAG - MIT License
+using System.Runtime.InteropServices;
+
+namespace X3DCorePinner.Core;
+
+/// <summary>
+/// Parent/child relationships of running processes (Toolhelp snapshot - no process
+/// handles are opened, so protected/anti-cheat processes are not touched).
+/// </summary>
+public static class ProcessTree
+{
+    private const uint TH32CS_SNAPPROCESS = 0x00000002;
+    private static readonly IntPtr InvalidHandle = new(-1);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32W
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    /// <summary>PID -> parent PID for every running process. Empty on failure.</summary>
+    public static Dictionary<int, int> SnapshotParents()
+    {
+        var map = new Dictionary<int, int>();
+        IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == IntPtr.Zero || snap == InvalidHandle) return map;
+        try
+        {
+            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            if (!Process32FirstW(snap, ref e)) return map;
+            do
+            {
+                map[(int)e.th32ProcessID] = (int)e.th32ParentProcessID;
+            } while (Process32NextW(snap, ref e));
+        }
+        finally
+        {
+            CloseHandle(snap);
+        }
+        return map;
+    }
+
+    /// <summary>
+    /// Every PID started (directly or indirectly) by one of <paramref name="roots"/>,
+    /// including the roots themselves. A reused parent PID can only add extra PIDs to
+    /// the set, which means "do not touch" - the safe direction for this app.
+    /// </summary>
+    public static HashSet<int> Descendants(IReadOnlyDictionary<int, int> parentOf, IEnumerable<int> roots)
+    {
+        var result = new HashSet<int>(roots);
+        if (result.Count == 0) return result;
+
+        foreach (var pid in parentOf.Keys)
+        {
+            if (result.Contains(pid)) continue;
+            // Walk up the chain; bounded to avoid loops from PID reuse.
+            var chain = new List<int>();
+            int cur = pid;
+            for (int depth = 0; depth < 64; depth++)
+            {
+                if (!parentOf.TryGetValue(cur, out int parent) || parent == cur || parent <= 4) break;
+                chain.Add(cur);
+                if (result.Contains(parent))
+                {
+                    result.UnionWith(chain);
+                    break;
+                }
+                cur = parent;
+            }
+        }
+        return result;
+    }
+}

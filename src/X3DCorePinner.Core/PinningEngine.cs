@@ -38,9 +38,55 @@ public sealed class PinningEngine : IDisposable
         "easyanticheat", "easyanticheat_eos", "beservice", "beservice_x64", "battleye",
         "vgc", "vgtray", "faceit", "faceitservice", "faceitclient", "eaanticheat.gameservice",
         "atvi-randgrid_sc", "randgrid", "mhyprot", "xigncode", "nprotect", "gameguard",
+        // Windows security / licensing / servicing
+        "lsaiso", "secure system", "sppsvc", "mpdefendercoreservice", "smartscreen",
+        "trustedinstaller", "tiworker", "securityhealthsystray",
+        // Xbox app and Gaming Services - they launch games and the Xbox app itself;
+        // pinning them makes the Xbox app (XboxPcAppCE.exe) start pinned and crash.
+        "xboxservice", "xgamehelper", "gameinputredistservice", "gameinputsvc",
+        "gamebarpresencewriter", "gamebar", "gamebarftserver",
+        // Call of Duty helpers (launched by the game / watched by Ricochet)
+        "codbrokerservice", "codcrashhandler",
         // Ourselves
         "x3dcorepinner"
     };
+
+    /// <summary>Name prefixes that are never modified (whole families of processes).</summary>
+    public static readonly string[] ProtectedPrefixes =
+    {
+        "xboxpcapp",        // XboxPcApp, XboxPcAppCE, XboxPcAppFT, XboxPcAppAdminServer
+        "xboxpctray",
+        "gamingservices",   // gamingservices, gamingservicesnet
+        "defender",         // DefenderAiPlatformHost, DefenderSessionHelper
+        "bootstrapper",     // CoD bootstrapper, bootstrapperCrashHandler
+    };
+
+    private static readonly System.Text.RegularExpressions.Regex CodGameExe =
+        new(@"^cod\d*-cod$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// True if a process name (with or without ".exe") must never be pinned: Windows core,
+    /// security, anti-cheat, the Xbox / Gaming Services stack, game helpers and the actual
+    /// Call of Duty game binaries (cod24-cod.exe, cod25-cod.exe, ...).
+    /// </summary>
+    public static bool IsProtected(string? processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return false;
+        string n = processName.Trim();
+        if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n[..^4];
+        if (ProtectedNames.Contains(n)) return true;
+        foreach (var prefix in ProtectedPrefixes)
+            if (n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+        return CodGameExe.IsMatch(n);
+    }
+
+    /// <summary>
+    /// The affinity to restore later. A process started by an already-pinned parent
+    /// inherits the pinned mask; saving that as "original" would leave it stuck on the
+    /// frequency CCD after the game exits, so it is recorded as all cores instead.
+    /// </summary>
+    public static ulong ResolveOriginalMask(ulong current, ulong target, ulong allCores) =>
+        current == 0 || current == target ? allCores : current;
 
     private readonly CpuTopology _topology;
     private readonly object _gate = new();
@@ -273,11 +319,25 @@ public sealed class PinningEngine : IDisposable
         int newlyPinned = 0;
         var liveKeys = new HashSet<string>();
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        ulong allCores = _topology.AllCoresMask;
+
+        // Everything the game started (helpers, crash handlers, the real game binary
+        // behind a launcher) is left alone. Toolhelp snapshot - no handles opened.
+        HashSet<int> gameTree = GameProcessTree(games);
 
         foreach (var exe in apps)
         {
             string name = Path.GetFileNameWithoutExtension(exe);
-            if (ProtectedNames.Contains(name) || games.Contains(name)) continue;
+            if (games.Contains(name)) continue;
+            if (IsProtected(name))
+            {
+                lock (_gate)
+                {
+                    if (_deniedNamesLogged.Add(name))
+                        Log.Warn($"Ignored {exe}: it is on the built-in never-touch list (Windows, security, anti-cheat, Xbox / Gaming Services or game process). Remove it from Background apps.");
+                }
+                continue;
+            }
 
             Process[] procs;
             try { procs = Process.GetProcessesByName(name); }
@@ -289,6 +349,7 @@ public sealed class PinningEngine : IDisposable
                 {
                     string key = KeyOf(p);
                     liveKeys.Add(key);
+                    if (gameTree.Contains(p.Id)) continue;
                     lock (_gate)
                     {
                         if (_pinned.ContainsKey(key) || _deniedKeys.Contains(key)) continue;
@@ -296,7 +357,7 @@ public sealed class PinningEngine : IDisposable
 
                     try
                     {
-                        ulong original = (ulong)p.ProcessorAffinity.ToInt64();
+                        ulong original = ResolveOriginalMask((ulong)p.ProcessorAffinity.ToInt64(), target, allCores);
                         p.ProcessorAffinity = new IntPtr(unchecked((long)target));
 
                         bool lowered = false;
@@ -341,6 +402,36 @@ public sealed class PinningEngine : IDisposable
             Log.Ok("Pinned to Frequency CCD: " + string.Join(", ", counts.Select(kv => $"{kv.Key} x{kv.Value}")));
 
         return newlyPinned;
+    }
+
+    /// <summary>PIDs of every running game process and everything those games started.</summary>
+    private static HashSet<int> GameProcessTree(HashSet<string> gameNames)
+    {
+        var roots = new List<int>();
+        foreach (var g in gameNames)
+        {
+            Process[] procs = Array.Empty<Process>();
+            try
+            {
+                procs = Process.GetProcessesByName(g);
+                roots.AddRange(procs.Select(x => x.Id));
+            }
+            catch { }
+            finally
+            {
+                foreach (var x in procs) x.Dispose();
+            }
+        }
+        if (roots.Count == 0) return new HashSet<int>();
+        try
+        {
+            return ProcessTree.Descendants(ProcessTree.SnapshotParents(), roots);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not read the game's process tree: {ex.Message}");
+            return new HashSet<int>(roots);
+        }
     }
 
     /// <summary>Restore every process this engine pinned to its original affinity/priority.</summary>
@@ -398,7 +489,7 @@ public sealed class PinningEngine : IDisposable
         foreach (var exe in apps)
         {
             string name = Path.GetFileNameWithoutExtension(exe);
-            if (ProtectedNames.Contains(name)) continue;
+            if (IsProtected(name)) continue;
             Process[] procs;
             try { procs = Process.GetProcessesByName(name); } catch { continue; }
             foreach (var p in procs)

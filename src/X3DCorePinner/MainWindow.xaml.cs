@@ -198,7 +198,8 @@ namespace X3DCorePinner
             var running = RunningExeNames();
             LstRunningGames.ItemsSource = running.Where(n => !_app.Config.Games.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList();
             LstRunningApps.ItemsSource = running.Where(n => !_app.Config.BackgroundApps.Contains(n, StringComparer.OrdinalIgnoreCase)
-                                                        && !_app.Config.Games.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList();
+                                                        && !_app.Config.Games.Contains(n, StringComparer.OrdinalIgnoreCase)
+                                                        && !PinningEngine.IsProtected(n)).ToList();
         }
 
         private void OnTick()
@@ -363,7 +364,7 @@ namespace X3DCorePinner
                 string n = AppConfig.NormalizeExe(raw);
                 if (n.Length <= 4) continue;
                 string bare = Path.GetFileNameWithoutExtension(n);
-                if (PinningEngine.ProtectedNames.Contains(bare) || _app.Config.Games.Contains(n, StringComparer.OrdinalIgnoreCase))
+                if (PinningEngine.IsProtected(bare) || _app.Config.Games.Contains(n, StringComparer.OrdinalIgnoreCase))
                 {
                     skipped.Add(n);
                     continue;

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1 - 2026-12-01
+Bug fixes.
+
+- **Fixed: Xbox app crash** ("XboxPcAppCE.exe - System Error ... overrun of a stack-based buffer") when opening a game from the Xbox app. The Xbox app and Gaming Services processes (`XboxPcApp*`, `XboxPcTray`, `XboxService`, `gamingservices*`, `xgamehelper`, `GameInputRedistService`) are now on the built-in never-touch list.
+- **Fixed: apps stuck on the frequency CCD after the game closed.** A process started by an already-pinned app inherits the pinned affinity; that inherited value was saved as its "original" and restored as-is. It is now restored to all cores.
+- Processes started by the running game (its crash handler, the real game binary behind a launcher, etc.) are never touched.
+- The never-touch list now also covers Call of Duty helpers and game binaries (`cod*-cod.exe`, `codBrokerService`, `codCrashHandler`, `bootstrapper*`) and Windows security / servicing processes (`LsaIso`, `Secure System`, `sppsvc`, `MpDefenderCoreService`, `Defender*`, `smartscreen`, `TrustedInstaller`, `TiWorker`). If one of these is in your Background apps list it is ignored, with a warning in the log (once per game session).
+- The running-process picker for Background apps no longer offers protected processes.
+
 ## 1.1.0 - 2026-11-15
 - **Windows installer** (`X3DCorePinner-vX.Y.Z-setup.exe`, Inno Setup): installs to `C:\Program Files\X3DCorePinner`, Start menu entry, optional desktop shortcut, optional *Start with Windows*, clean upgrades and a full uninstaller. The portable ZIP is still published.
 - Uninstall exits the app cleanly (all pinned apps restored), removes the logon task and `%ProgramData%\X3DCorePinner`, and optionally your settings and logs.
