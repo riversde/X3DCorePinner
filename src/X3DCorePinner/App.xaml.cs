@@ -18,15 +18,24 @@ namespace X3DCorePinner
         private Mutex? _mutex;
         private EventWaitHandle? _showEvent;
         private EventWaitHandle? _exitEvent;
+        private EventWaitHandle? _restoreEvent;
         private Thread? _showListener;
         private global::X3DCorePinner.MainWindow? _window;
         private bool _exiting;
+        private bool _healthNotified;
 
         public static App Instance => (App)Current;
 
         public AppConfig Config { get; private set; } = AppConfig.CreateDefault();
         public CpuTopology Topology { get; private set; } = new CpuTopology();
         public PinningEngine Engine { get; private set; } = null!;
+        public DriverHealthWatcher DriverHealth { get; private set; } = null!;
+
+        /// <summary>Set while an operation needs exclusive control of protection (Frame analysis A/B run).</summary>
+        public string? ExclusiveOperation { get; set; }
+
+        /// <summary>Result of crash recovery at this start, shown on the dashboard until dismissed (null = none).</summary>
+        public string? RecoveryMessage { get; set; }
         public TrayService Tray { get; private set; } = null!;
         public bool IsExiting => _exiting;
 
@@ -59,6 +68,7 @@ namespace X3DCorePinner
             }
             _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
             _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
+            _restoreEvent = new EventWaitHandle(false, EventResetMode.AutoReset, CommandLine.RestoreEventName);
             _showListener = new Thread(ShowListenerLoop) { IsBackground = true, Name = "ShowListener" };
             _showListener.Start();
 
@@ -76,17 +86,44 @@ namespace X3DCorePinner
             if (Topology.DetectionError != null) Log.Error($"CPU topology detection failed: {Topology.DetectionError}");
             Log.Info(Topology.Summary);
 
-            Engine = new PinningEngine(Topology, Config.Clone());
+            // The pin journal (admin-only %ProgramData%) lets a later start undo pins left by a crash.
+            Engine = new PinningEngine(Topology, Config.Clone(), journal: PinJournal.CreateDefault());
             Engine.SessionStarted += s => Dispatcher.InvokeAsync(() => OnSessionStarted(s));
             Engine.SessionEnded += s => Dispatcher.InvokeAsync(() => OnSessionEnded(s));
             Engine.StateChanged += st => Dispatcher.InvokeAsync(() => OnEngineStateChanged(st));
+
+            // V-Cache driver health: is the frequency CCD parked while the game runs?
+            DriverHealth = new DriverHealthWatcher(Topology);
+            DriverHealth.StatusChanged += st => Dispatcher.InvokeAsync(() => OnDriverHealthChanged(st));
 
             // ---- tray
             Tray = new TrayService();
             Tray.OpenRequested += ShowMainWindow;
             Tray.ToggleRequested += ToggleProtection;
-            Tray.RestoreRequested += () => Engine.RestoreAllByName();
+            Tray.RestoreRequested += () => EmergencyRestore();
             Tray.ExitRequested += ExitApp;
+
+            // ---- crash recovery: restore apps a previous run left on the frequency CCD
+            int recovered = 0;
+            try { recovered = Engine.RecoverFromJournal(); }
+            catch (Exception ex) { Log.Error($"Crash recovery failed: {ex.Message}"); }
+            if (recovered > 0)
+            {
+                RecoveryMessage = $"The previous run did not exit cleanly. {recovered} background app(s) it had moved to the frequency CCD were set back to their original cores at {DateTime.Now:HH:mm}. Details are in the log.";
+                if (Config.Notifications)
+                {
+                    // Show it once the tray icon is registered and the message loop runs - a balloon
+                    // requested during startup can be dropped by the shell.
+                    var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                    timer.Tick += (_, _) =>
+                    {
+                        timer.Stop();
+                        Tray.Notify("Restored after an unexpected exit",
+                            $"{recovered} background app(s) left on the frequency CCD by the previous run were set back to their original cores.");
+                    };
+                    timer.Start();
+                }
+            }
 
             // ---- autostart task follows the exe if the portable folder was moved
             try
@@ -114,15 +151,23 @@ namespace X3DCorePinner
         /// <summary>Waits for "show window" (second launch) or "exit" (installer --shutdown) signals.</summary>
         private void ShowListenerLoop()
         {
-            while (_showEvent != null && _exitEvent != null)
+            while (_showEvent != null && _exitEvent != null && _restoreEvent != null)
             {
                 try
                 {
-                    int which = WaitHandle.WaitAny(new WaitHandle[] { _showEvent, _exitEvent });
+                    int which = WaitHandle.WaitAny(new WaitHandle[] { _showEvent, _exitEvent, _restoreEvent });
                     if (_exiting) return;
                     if (which == 0)
                     {
                         Dispatcher.InvokeAsync(ShowMainWindow);
+                    }
+                    else if (which == 2)
+                    {
+                        Dispatcher.InvokeAsync(() =>
+                        {
+                            Log.Info("Emergency restore requested from the command line.");
+                            EmergencyRestore();
+                        });
                     }
                     else
                     {
@@ -157,12 +202,30 @@ namespace X3DCorePinner
             _window.Focus();
         }
 
+        /// <summary>Incremented by every emergency restore; an A/B run compares it to detect one.</summary>
+        public int EmergencyGeneration { get; private set; }
+
+        /// <summary>Emergency restore from the tray, the window or the command line.</summary>
+        public (int Exact, int Swept) EmergencyRestore()
+        {
+            EmergencyGeneration++;
+            var r = Engine.RestoreAllByName();
+            _window?.RefreshAll();
+            return r;
+        }
+
         public void ToggleProtection()
         {
             if (Engine.State == EngineState.Unsupported) return;
-            if (Engine.IsRunning)
+            if (ExclusiveOperation != null)
             {
-                Engine.Stop();
+                Tray.Notify(AppInfo.ProductName, $"{ExclusiveOperation} is running and controls protection right now. Wait for it to finish.");
+                return;
+            }
+            if (Engine.IsActive)
+            {
+                if (!Engine.Stop())
+                    Tray.Notify(AppInfo.ProductName, "Pausing is taking longer than expected (apps are still being restored). Protection stays off and the Dashboard updates when it finishes.");
                 Config.EngineEnabled = false;
             }
             else
@@ -182,6 +245,8 @@ namespace X3DCorePinner
 
         private void OnSessionStarted(SessionInfo s)
         {
+            _healthNotified = false;
+            DriverHealth.Start();
             if (Config.Notifications)
                 Tray.Notify("Game cores protected",
                     $"{s.Game} detected. {s.ProcessesPinned} background processes moved to CPUs {Topology.FrequencyCcd?.CpuRange}.");
@@ -190,9 +255,23 @@ namespace X3DCorePinner
 
         private void OnSessionEnded(SessionInfo s)
         {
+            DriverHealth.Stop();
             if (Config.Notifications)
                 Tray.Notify("Game session ended",
                     $"{s.Game} closed after {Math.Round(s.Duration.TotalMinutes)} min. {s.ProcessesRestored} processes restored to all cores.");
+            _window?.RefreshAll();
+        }
+
+        private void OnDriverHealthChanged(DriverHealthStatus st)
+        {
+            // Ignore a verdict that arrives after the session ended or the status moved on.
+            bool current = Engine.State == EngineState.Protecting && DriverHealth.Status == st;
+            if (current && st == DriverHealthStatus.NotParking && !_healthNotified && Config.Notifications)
+            {
+                _healthNotified = true; // once per session - parking can flap while alt-tabbing
+                Tray.Notify("V-Cache driver check",
+                    "The frequency CCD is not being parked while you play, so the game may not be on the V-Cache CCD. Open X3D Core Pinner for details.");
+            }
             _window?.RefreshAll();
         }
 
@@ -203,7 +282,9 @@ namespace X3DCorePinner
                 EngineState.Protecting => $"{AppInfo.ProductName} - protecting {Engine.CurrentGame}",
                 EngineState.Watching => $"{AppInfo.ProductName} - watching for games",
                 EngineState.Paused => $"{AppInfo.ProductName} - paused",
-                _ => $"{AppInfo.ProductName} - CPU not supported"
+                _ => Topology.PinningNotNeeded
+                    ? $"{AppInfo.ProductName} - pinning not needed on this CPU"
+                    : $"{AppInfo.ProductName} - CPU not supported"
             };
             Tray.SetStatus(text, paused: st == EngineState.Paused, supported: st != EngineState.Unsupported);
             _window?.RefreshAll();
@@ -223,6 +304,7 @@ namespace X3DCorePinner
             _exiting = true;
             Log.Info("Exiting - restoring all pinned processes.");
             try { Engine?.Stop(); } catch (Exception ex) { Log.Error($"Stop failed: {ex.Message}"); }
+            try { DriverHealth?.Dispose(); } catch { }
             try { _window?.Close(); } catch { }
             Shutdown();
         }
@@ -230,13 +312,16 @@ namespace X3DCorePinner
         protected override void OnExit(ExitEventArgs e)
         {
             try { Engine?.Stop(); } catch { }
+            try { DriverHealth?.Dispose(); } catch { }
             try { Tray?.Dispose(); } catch { }
             var ev = _showEvent;
             var xv = _exitEvent;
+            var rv = _restoreEvent;
             _showEvent = null;
             _exitEvent = null;
+            _restoreEvent = null;
             try { ev?.Set(); } catch { }
-            try { ev?.Dispose(); xv?.Dispose(); } catch { }
+            try { ev?.Dispose(); xv?.Dispose(); rv?.Dispose(); } catch { }
             try { _mutex?.ReleaseMutex(); } catch { }
             _mutex?.Dispose();
             base.OnExit(e);

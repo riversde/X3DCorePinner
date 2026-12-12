@@ -17,7 +17,18 @@ public sealed record FrameStats(
     double? AvgLatencyMs,
     IReadOnlyList<(string Mode, double SharePct)> PresentModes,
     string Bottleneck,
-    string PresentVerdict);
+    string PresentVerdict,
+    double PointOneLowFps = 0,
+    IReadOnlyList<double>? FrameTimesMs = null)
+{
+    /// <summary>
+    /// How the lows are computed (shown in the UI): 1% low = 1000 / 99th-percentile frame
+    /// time, 0.1% low = 1000 / 99.9th-percentile frame time (PresentMon / CapFrameX
+    /// "percentile" convention, not "average of the worst 1%").
+    /// </summary>
+    public const string LowsDefinition =
+        "1% / 0.1% low = FPS at the 99th / 99.9th percentile frame time.";
+}
 
 /// <summary>
 /// Frame analysis with Intel PresentMon (MIT, github.com/GameTechDev/PresentMon).
@@ -183,7 +194,8 @@ public static class PresentMonService
 
         double avgFt = ft.Average();
         var sorted = ft.OrderBy(v => v).ToList();
-        double p99 = sorted[Math.Min(sorted.Count - 1, (int)Math.Floor(0.99 * sorted.Count))];
+        double p99 = Percentile(sorted, 0.99);
+        double p999 = Percentile(sorted, 0.999);
 
         var modes = cMode >= 0
             ? rows.Where(r => r.Length > cMode)
@@ -221,8 +233,14 @@ public static class PresentMonService
             lat.Count > 0 ? Math.Round(lat.Average(), 2) : null,
             modes,
             bottleneck,
-            verdict);
+            verdict,
+            Math.Round(1000.0 / p999, 1),
+            ft);
     }
+
+    /// <summary>Nearest-rank percentile on an ascending list (same rule v1.x used for the 1% low).</summary>
+    public static double Percentile(IReadOnlyList<double> ascending, double p) =>
+        ascending[Math.Min(ascending.Count - 1, (int)Math.Floor(p * ascending.Count))];
 
     /// <summary>Minimal RFC-4180 splitter (handles quoted fields with commas).</summary>
     public static List<string> SplitCsv(string line)

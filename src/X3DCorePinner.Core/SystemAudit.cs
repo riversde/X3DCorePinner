@@ -44,7 +44,7 @@ public static class SystemAudit
             Add(new AuditItem("CPU topology", AuditStatus.Fail, $"Could not read cache topology: {topo.DetectionError}"));
         else if (topo.IsDualCcdX3D)
             Add(new AuditItem("CPU topology", AuditStatus.Ok, topo.Summary));
-        else if (topo.IsSingleCcdX3D)
+        else if (topo.PinningNotNeeded)
             Add(new AuditItem("CPU topology", AuditStatus.Info, topo.Summary));
         else
             Add(new AuditItem("CPU topology", AuditStatus.Warn, topo.Summary, "Pinning only helps dual-CCD X3D CPUs (7950X3D, 7900X3D, 9950X3D, 9900X3D). Diagnostics still work."));

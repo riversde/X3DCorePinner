@@ -3,6 +3,8 @@ using System.Runtime.Versioning;
 
 // The whole library is Windows-only (affinity, PDH, registry, schtasks).
 [assembly: SupportedOSPlatform("windows")]
+// Self-tests drive the engine step by step (PinningEngine.Tick).
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("CoreCheck")]
 
 namespace X3DCorePinner.Core;
 

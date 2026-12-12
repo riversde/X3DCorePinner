@@ -37,6 +37,11 @@ public static class SecureFolder
     public static string EnsureAdminOnly(string path)
     {
         var dir = Directory.CreateDirectory(path);
+        // A junction/symlink planted before first run would redirect the ACL change (and our
+        // files) somewhere else. Refuse it instead of following it.
+        dir.Refresh();
+        if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new UnauthorizedAccessException($"\"{dir.FullName}\" is a junction or symbolic link - refusing to use it.");
         var sec = new DirectorySecurity();
         sec.SetOwner(Admins);
         sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
@@ -65,22 +70,27 @@ public static class SecureFolder
             else
                 return true;
 
-            foreach (FileSystemAccessRule r in rules)
-            {
-                if (r.AccessControlType != AccessControlType.Allow) continue;
-                if ((r.FileSystemRights & WriteRights) == 0) continue;
-                var sid = (SecurityIdentifier)r.IdentityReference;
-                if (sid.Equals(Admins) || sid.Equals(LocalSystem) || sid.Equals(TrustedInstaller)) continue;
-                // CREATOR OWNER only applies to children created later - by admins in a protected folder.
-                if (sid.Equals(CreatorOwner) && r.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)) continue;
-                return true;
-            }
-            return false;
+            return HasNonAdminWrite(rules);
         }
         catch
         {
             return true;
         }
+    }
+
+    private static bool HasNonAdminWrite(AuthorizationRuleCollection rules)
+    {
+        foreach (FileSystemAccessRule r in rules)
+        {
+            if (r.AccessControlType != AccessControlType.Allow) continue;
+            if ((r.FileSystemRights & WriteRights) == 0) continue;
+            var sid = (SecurityIdentifier)r.IdentityReference;
+            if (sid.Equals(Admins) || sid.Equals(LocalSystem) || sid.Equals(TrustedInstaller)) continue;
+            // CREATOR OWNER only applies to children created later - by admins in a protected folder.
+            if (sid.Equals(CreatorOwner) && r.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)) continue;
+            return true;
+        }
+        return false;
     }
 
     /// <summary>True if the running exe and its folder are protected from non-admin changes.</summary>
@@ -99,6 +109,51 @@ public static class SecureFolder
         }
         reason = "";
         return true;
+    }
+
+    /// <summary>Result of checking a file the elevated app is about to trust.</summary>
+    public enum FileTrust { Trusted, Untrusted, Unknown }
+
+    /// <summary>
+    /// Trusted: a regular file (not a link), owned by Administrators/SYSTEM/TrustedInstaller and
+    /// not writable by anyone else. Untrusted: verified to fail one of those. Unknown: it could
+    /// not be inspected right now (the caller must neither trust nor delete it).
+    /// </summary>
+    public static FileTrust CheckFile(string path)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists) return FileTrust.Unknown;
+            if (fi.Attributes.HasFlag(FileAttributes.ReparsePoint)) return FileTrust.Untrusted;
+            var acl = fi.GetAccessControl();
+            var owner = acl.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (owner == null) return FileTrust.Unknown;
+            if (!(owner.Equals(Admins) || owner.Equals(LocalSystem) || owner.Equals(TrustedInstaller))) return FileTrust.Untrusted;
+            return HasNonAdminWrite(acl.GetAccessRules(true, true, typeof(SecurityIdentifier))) ? FileTrust.Untrusted : FileTrust.Trusted;
+        }
+        catch
+        {
+            return FileTrust.Unknown;
+        }
+    }
+
+    /// <summary>True only if <see cref="CheckFile"/> verified the file as trusted.</summary>
+    public static bool IsTrustedFile(string path) => CheckFile(path) == FileTrust.Trusted;
+
+    /// <summary>
+    /// Give a file the admin-only security this app expects: owner Administrators, explicit
+    /// (non-inherited) Full Control for Administrators and SYSTEM, read for Users.
+    /// </summary>
+    public static void ProtectFile(string path)
+    {
+        var sec = new FileSecurity();
+        sec.SetOwner(Admins);
+        sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        sec.AddAccessRule(new FileSystemAccessRule(Admins, FileSystemRights.FullControl, AccessControlType.Allow));
+        sec.AddAccessRule(new FileSystemAccessRule(LocalSystem, FileSystemRights.FullControl, AccessControlType.Allow));
+        sec.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.Read, AccessControlType.Allow));
+        new FileInfo(path).SetAccessControl(sec);
     }
 
     public static string Sha256Of(string file)

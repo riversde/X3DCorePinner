@@ -65,6 +65,38 @@
                             </Grid>
                         </Border>
 
+                        <!-- Crash recovery result (shown after a start that restored apps from the pin journal) -->
+                        <Border x:Name="RecoveryBanner" Style="{StaticResource Card}" Visibility="Collapsed"
+                                BorderBrush="{StaticResource InfoBrush}" BorderThickness="1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Restored after an unexpected exit" FontWeight="SemiBold" Foreground="{StaticResource InfoBrush}" />
+                                    <TextBlock x:Name="RecoveryBannerText" Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="Dismiss" VerticalAlignment="Center" Margin="12,0,0,0" Click="BtnDismissRecovery_Click" />
+                            </Grid>
+                        </Border>
+
+                        <!-- V-Cache driver health (shown only when the frequency CCD is not parked during a game) -->
+                        <Border x:Name="DriverBanner" Style="{StaticResource Card}" Visibility="Collapsed"
+                                BorderBrush="{StaticResource WarnBrush}" BorderThickness="1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="The V-Cache driver is not parking the frequency CCD" FontWeight="SemiBold" Foreground="{StaticResource WarnBrush}" />
+                                    <TextBlock x:Name="DriverBannerText" Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="Open Diagnostics" VerticalAlignment="Center" Margin="12,0,0,0" Click="BtnOpenDiagnostics_Click" />
+                            </Grid>
+                        </Border>
+
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -331,7 +363,7 @@
                             <StackPanel>
                                 <TextBlock Style="{StaticResource H2}" Text="Frame analysis (Intel PresentMon)" />
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,12"
-                                           Text="Measures real FPS, 1% lows, CPU vs GPU time per frame and whether a borderless game is sent straight to the display (Independent Flip). PresentMon (MIT license, by Intel) is downloaded from its official GitHub on first use." />
+                                           Text="Measures real FPS, 1% and 0.1% lows, CPU vs GPU time per frame and whether a borderless game is sent straight to the display (Independent Flip). A/B mode captures once with protection paused and once with it on, then compares. PresentMon (MIT license, by Intel) is downloaded from its official GitHub on first use." />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -347,7 +379,11 @@
                                     <Button Grid.Column="2" Content="Detect" Margin="8,0,16,0" Click="BtnFaDetect_Click" />
                                     <TextBlock Grid.Column="3" Text="Seconds" VerticalAlignment="Center" Margin="0,0,8,0" />
                                     <TextBox Grid.Column="4" x:Name="TxtFaSeconds" Text="60" TextAlignment="Center" />
-                                    <Button Grid.Column="5" x:Name="BtnFaCapture" Style="{StaticResource PrimaryButton}" Content="Start capture" Margin="12,0,0,0" Click="BtnFaCapture_Click" />
+                                    <StackPanel Grid.Column="5" Orientation="Horizontal" Margin="12,0,0,0">
+                                        <Button x:Name="BtnFaCapture" Style="{StaticResource PrimaryButton}" Content="Start capture" Click="BtnFaCapture_Click" />
+                                        <Button x:Name="BtnFaAb" Content="A/B: protection off vs on" Margin="8,0,0,0" Click="BtnFaAb_Click"
+                                                ToolTip="Captures twice: first with protection paused, then with protection on. Play the same scene for both." />
+                                    </StackPanel>
                                 </Grid>
                                 <TextBlock x:Name="FaProgress" Style="{StaticResource Sub}" Margin="0,12,0,0" Text="Start your game, get into a match, then press Start capture and return to the game." />
                             </StackPanel>
@@ -356,14 +392,21 @@
                         <Border Style="{StaticResource Card}" x:Name="FaResults" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource H2}" Text="Results" />
-                                <UniformGrid Columns="6" Margin="0,4,0,14">
+                                <UniformGrid Columns="7" Margin="0,4,0,4">
                                     <StackPanel><TextBlock Style="{StaticResource Sub}" Text="Average FPS" /><TextBlock x:Name="FaFps" Style="{StaticResource Metric}" Text="-" /></StackPanel>
                                     <StackPanel><TextBlock Style="{StaticResource Sub}" Text="1% low FPS" /><TextBlock x:Name="FaLow" Style="{StaticResource Metric}" Text="-" /></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="0.1% low FPS" /><TextBlock x:Name="FaLow01" Style="{StaticResource Metric}" Text="-" /></StackPanel>
                                     <StackPanel><TextBlock Style="{StaticResource Sub}" Text="Frame time" /><TextBlock x:Name="FaFrame" Style="{StaticResource Metric}" Text="-" /></StackPanel>
                                     <StackPanel><TextBlock Style="{StaticResource Sub}" Text="CPU busy / frame" /><TextBlock x:Name="FaCpu" Style="{StaticResource Metric}" Text="-" /></StackPanel>
                                     <StackPanel><TextBlock Style="{StaticResource Sub}" Text="GPU busy / frame" /><TextBlock x:Name="FaGpu" Style="{StaticResource Metric}" Text="-" /></StackPanel>
                                     <StackPanel><TextBlock Style="{StaticResource Sub}" Text="Display latency" /><TextBlock x:Name="FaLat" Style="{StaticResource Metric}" Text="-" /></StackPanel>
                                 </UniformGrid>
+                                <TextBlock x:Name="FaLowsDef" Style="{StaticResource Sub}" Margin="0,0,0,12" FontSize="11" />
+                                <TextBlock Text="Frame time (worst frame per point - spikes are stutters)" FontWeight="SemiBold" />
+                                <Border Height="130" Margin="0,6,0,4" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4">
+                                    <Canvas x:Name="FaGraph" ClipToBounds="True" SizeChanged="FaGraph_SizeChanged" />
+                                </Border>
+                                <TextBlock x:Name="FaGraphCaption" Style="{StaticResource Sub}" Margin="0,0,0,12" FontSize="11" />
                                 <TextBlock Text="Bottleneck" FontWeight="SemiBold" />
                                 <TextBlock x:Name="FaBottleneck" Style="{StaticResource Sub}" Margin="0,2,0,10" />
                                 <TextBlock Text="Present path" FontWeight="SemiBold" />
@@ -372,6 +415,57 @@
                                 <StackPanel Orientation="Horizontal">
                                     <Button Content="Open reports folder" Click="BtnOpenReports_Click" />
                                 </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- A/B comparison -->
+                        <Border Style="{StaticResource Card}" x:Name="FaAbResults" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource H2}" Text="A/B comparison: protection off (A) vs on (B)" />
+                                <TextBlock x:Name="FaAbSummary" Style="{StaticResource Sub}" Margin="0,0,0,10" TextWrapping="Wrap" />
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Metric" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="1" Text="A (off)" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="2" Text="B (on)" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="3" Text="Change" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="4" Text="Result" FontWeight="SemiBold" />
+                                </Grid>
+                                <ItemsControl x:Name="FaAbList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Metric}" />
+                                                <TextBlock Grid.Column="1" Text="{Binding AText}" Foreground="{StaticResource SubTextBrush}" />
+                                                <TextBlock Grid.Column="2" Text="{Binding BText}" Foreground="{StaticResource SubTextBrush}" />
+                                                <TextBlock Grid.Column="3" Text="{Binding DeltaText}" />
+                                                <TextBlock Grid.Column="4" Text="{Binding Verdict}" Foreground="{Binding Brush}" FontWeight="SemiBold" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Style="{StaticResource Sub}" Margin="0,10,0,0" FontSize="11" TextWrapping="Wrap"
+                                           Text="Changes under 1% are shown as 'same' (normal run-to-run noise). For a solid answer, repeat the A/B run on the same map and mode." />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Saved results -->
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource H2}" Text="Recent captures" />
+                                <TextBlock x:Name="FaHistoryEmpty" Style="{StaticResource Sub}" Text="No saved captures yet. Every capture is saved to the reports folder (CSV + JSON)." />
+                                <ItemsControl x:Name="FaHistory">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" Style="{StaticResource Sub}" FontFamily="Consolas" Margin="0,2" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </StackPanel>
                         </Border>
                     </StackPanel>

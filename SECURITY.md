@@ -20,6 +20,7 @@ X3D Core Pinner runs with administrator rights (Windows requires them to change 
 | Native DLLs extracted to a user-writable temp folder | Single-file publish without self-extraction; native libraries ship next to the exe. |
 | Tool hijacking through PATH or the app folder | `sc.exe`, `powercfg.exe`, `schtasks.exe` and `explorer.exe` are started by absolute path. |
 | Running from a user-writable folder in general | The system audit flags it (*App location*). |
+| Crash-recovery journal edited or planted to make the app change other processes | `pinned.json` lives in `%ProgramData%\X3DCorePinner`, which is locked to Administrators/SYSTEM (and refused if it is a junction or link) before any read or write. Each journal is written to a fresh temp file, given owner Administrators and an explicit admin-only ACL, then moved into place; a journal verified as not owned and protected that way is rejected and deleted, not trusted; one that cannot be checked right now is kept untouched and retried. Entries must still match the live process (PID, creation time and name); protected processes and the game's process tree are never opened; a mask that does not fit this CPU is rejected; and a process is only restored if it is still on exactly the frequency CCD. |
 
 Config files (game and app lists) are plain JSON with no executable paths, so tampering with them can at most change which listed processes are pinned - and never protected processes.
 
