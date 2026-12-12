@@ -34,6 +34,7 @@ namespace X3DCorePinner
         private bool _smoke;
         private string? _smokeLanguage;
         private volatile bool _smokeFailed;
+        private int _smokeExitCode;
         private bool _healthNotified;
 
         public static App Instance => (App)Current;
@@ -547,9 +548,10 @@ namespace X3DCorePinner
                 Log.Error($"SMOKE: {ex}");
             }
             Log.Info(_smokeFailed ? "SMOKE FAIL" : "SMOKE OK");
-            int code = _smokeFailed ? 3 : 0;
+            // ExitApp() calls Shutdown() (code 0); the smoke result is applied in OnExit instead,
+            // because a second Shutdown(code) during shutdown is ignored.
+            _smokeExitCode = _smokeFailed ? 3 : 0;
             ExitApp();
-            Shutdown(code);
         }
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
@@ -579,6 +581,7 @@ namespace X3DCorePinner
 
         protected override void OnExit(ExitEventArgs e)
         {
+            if (_smoke) e.ApplicationExitCode = _smokeFailed ? 3 : _smokeExitCode;
             try { Engine?.Stop(); } catch { }
             try { DriverHealth?.Dispose(); } catch { }
             try { Tray?.Dispose(); } catch { }

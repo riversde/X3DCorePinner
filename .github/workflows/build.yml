@@ -40,12 +40,15 @@ jobs:
         run: |
           $exe = (Resolve-Path 'dist/X3DCorePinner/X3DCorePinner.exe').Path
           foreach ($lang in 'en', 'es') {
+            Remove-Item 'dist/X3DCorePinner/Data/Logs' -Recurse -Force -ErrorAction SilentlyContinue
             $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', "--ui-language=$lang" -PassThru
             $null = $p.Handle   # keep the handle so ExitCode is available after exit
             if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "UI smoke test ($lang) timed out" }
             Get-ChildItem 'dist/X3DCorePinner/Data/Logs' -Filter *.log -ErrorAction SilentlyContinue |
               Get-Content | Select-String -Pattern 'SMOKE|UI error|Unhandled' | ForEach-Object { Write-Host $_.Line }
             if ($p.ExitCode -ne 0) { throw "UI smoke test ($lang) failed: exit code $($p.ExitCode)" }
+            $logText = Get-ChildItem 'dist/X3DCorePinner/Data/Logs' -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Raw
+            if ($logText -notmatch 'SMOKE OK') { throw "UI smoke test ($lang): exit code 0 but no 'SMOKE OK' in the log" }
             Write-Host "UI smoke test ($lang): OK"
           }
 
