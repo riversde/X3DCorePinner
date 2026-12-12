@@ -34,6 +34,28 @@ function Invoke-Native {
     return $LASTEXITCODE
 }
 
+# Every effective push URL of 'origin' must be exactly github.com/<login>/<repo> (https or ssh,
+# optional .git). Checks the push URLs (git remote get-url --push --all), not only the fetch URL,
+# because a pushurl can send commits somewhere else. Throws before anything is pushed.
+function Assert-PushTarget {
+    param([string]$Owner, [string]$Repo)
+    $urls = @(& git remote get-url --push --all origin 2>$null | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($LASTEXITCODE -ne 0 -or $urls.Count -eq 0) { throw "Remote 'origin' has no push URL. Nothing was pushed." }
+    $o = [regex]::Escape($Owner); $r = [regex]::Escape($Repo)
+    $allowed = @(
+        "^https://github\.com/$o/$r(\.git)?/?$",
+        "^git@github\.com:$o/$r(\.git)?$",
+        "^ssh://git@github\.com/$o/$r(\.git)?/?$"
+    )
+    foreach ($u in $urls) {
+        $ok = $false
+        foreach ($pat in $allowed) { if ($u -imatch $pat) { $ok = $true; break } }
+        if (-not $ok) {
+            throw "origin pushes to '$u', not $Owner/$Repo. Fix it (git remote set-url origin https://github.com/$Owner/$Repo.git; remove any other pushurl) and run again. Nothing was pushed."
+        }
+    }
+}
+
 # ------------------------------------------------------------------ tools
 Write-Step 'Checking git and GitHub CLI'
 foreach ($tool in @(@{ Cmd = 'git'; Pkg = 'Git.Git' }, @{ Cmd = 'gh'; Pkg = 'GitHub.cli' })) {
@@ -139,16 +161,12 @@ if ($LASTEXITCODE -ne 0) {
         $after = (& gh repo view "$login/$RepoName" --json visibility --jq .visibility).Trim()
         if ($after -ne 'PRIVATE') { throw "Visibility of $login/$RepoName is '$after', not PRIVATE. Nothing was pushed." }
     }
-    $originUrl = (& git remote get-url origin 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $originUrl) {
+    & git remote get-url origin *> $null
+    if ($LASTEXITCODE -ne 0) {
         Invoke-Native git @('remote', 'add', 'origin', "https://github.com/$login/$RepoName.git") | Out-Null
-    } else {
-        # Push only to the repository that was inspected above (https or ssh form, optional .git).
-        $pattern = '(?i)github\.com[:/]' + [regex]::Escape($login) + '/' + [regex]::Escape($RepoName) + '(\.git)?/?$'
-        if ($originUrl.Trim() -notmatch $pattern) {
-            throw "origin points to '$($originUrl.Trim())', not $login/$RepoName. Fix the remote (git remote set-url origin https://github.com/$login/$RepoName.git) and run again. Nothing was pushed."
-        }
     }
+    # Push only to the repository that was inspected above.
+    Assert-PushTarget -Owner $login -Repo $RepoName
     Invoke-Native git @('push', '-u', 'origin', 'main') | Out-Null
 }
 & gh repo edit "$login/$RepoName" --add-topic ryzen --add-topic x3d --add-topic amd --add-topic gaming --add-topic cpu-affinity --add-topic wpf --add-topic presentmon *> $null
@@ -158,6 +176,7 @@ if ($Release) {
     Write-Step "Tagging v$version (GitHub Actions will build and publish the release)"
     & git rev-parse "v$version" *> $null
     if ($LASTEXITCODE -ne 0) { Invoke-Native git @('tag', '-a', "v$version", '-m', "X3D Core Pinner v$version") | Out-Null }
+    Assert-PushTarget -Owner $login -Repo $RepoName
     Invoke-Native git @('push', 'origin', "v$version") | Out-Null
 }
 

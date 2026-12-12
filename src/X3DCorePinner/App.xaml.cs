@@ -455,7 +455,18 @@ namespace X3DCorePinner
         public void SaveConfig()
         {
             Config.Save();
-            Engine.UpdateConfig(Config.Clone());
+            PublishConfig(Config);
+        }
+
+        /// <summary>
+        /// Make an (already saved) configuration live: engine lists/profiles and the session-history
+        /// retention used by the engine-thread append (F5a). Does not save.
+        /// </summary>
+        public void PublishConfig(AppConfig cfg)
+        {
+            Config = cfg;
+            _historyRetentionDays = cfg.SessionRetentionDays;
+            Engine.UpdateConfig(cfg.Clone());
         }
 
         private void OnSessionStarted(SessionInfo s)

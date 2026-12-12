@@ -122,7 +122,7 @@
     <sys:String x:Key="On_dual_CCD_Ryzen_X3D_CPUs_7950X3D_7900X3D_9950X">En los Ryzen X3D con doble CCD (7950X3D, 7900X3D, 9950X3D, 9900X3D) solo un CCD tiene el 3D V-Cache adicional. Mientras juegas, el controlador de AMD aparca el otro CCD para que el juego use los núcleos con caché, pero todas las apps en segundo plano (navegador, Discord, lanzadores, herramientas RGB y de monitoreo) también terminan ahí y compiten con el juego.</sys:String>
     <sys:String x:Key="X3D_Core_Pinner_watches_for_your_games_and_only">X3D Core Pinner detecta tus juegos y, solo mientras uno se ejecuta, mueve las apps en segundo plano que elijas al CCD de frecuencia. Cuando el juego se cierra, cada app vuelve a su afinidad original. El proceso del juego, Windows y los procesos de seguridad y anti-trampas nunca se tocan.</sys:String>
     <sys:String x:Key="Results_depend_on_the_game_and_system_Measure_be">Los resultados dependen del juego y del sistema. Mide antes y después con Análisis de frames. Se entrega tal cual, sin garantía (licencia MIT).</sys:String>
-    <sys:String x:Key="Source_code_and_releases">Código fuente y versiones: </sys:String>
+    <sys:String xml:space="preserve" x:Key="Source_code_and_releases">Código fuente y versiones: </sys:String>
     <sys:String x:Key="Frame_analysis_uses_Intel_PresentMon_MIT_License">El análisis de frames usa Intel PresentMon (licencia MIT, github.com/GameTechDev/PresentMon), descargado bajo demanda y no incluido.</sys:String>
     <sys:String x:Key="Made_by_PR_FRAG_Not_affiliated_with_AMD_Intel_NV">Hecho por PR FRAG. Sin afiliación con AMD, Intel, NVIDIA ni ninguna distribuidora de juegos.</sys:String>
     <sys:String x:Key="Export_settings">Exportar configuración...</sys:String>
@@ -179,7 +179,7 @@
     <sys:String x:Key="Status_Watching_Detail">{0} juegos en tu lista. La protección se activa sola cuando uno se inicia y se detiene cuando se cierra.</sys:String>
     <sys:String x:Key="Status_NotNeeded_Title">Fijar núcleos no es necesario en este CPU</sys:String>
     <sys:String x:Key="Status_NotSupported_Title">Este CPU no es un X3D con doble CCD</sys:String>
-    <sys:String x:Key="Status_Unsupported_Detail_Suffix"> Los diagnósticos y el análisis de frames siguen funcionando.</sys:String>
+    <sys:String xml:space="preserve" x:Key="Status_Unsupported_Detail_Suffix"> Los diagnósticos y el análisis de frames siguen funcionando.</sys:String>
     <sys:String x:Key="Status_NotNeeded_Pill">No necesario</sys:String>
     <sys:String x:Key="Status_NotSupported_Pill">No compatible</sys:String>
     <sys:String x:Key="Driver_Rarely">casi nunca</sys:String>
@@ -207,4 +207,25 @@
     <sys:String x:Key="Notif_Exclusive_Running">{0} está en curso y controla la protección ahora mismo. Espera a que termine.</sys:String>
     <sys:String x:Key="Notif_Pause_Slow">La pausa está tardando más de lo esperado (todavía se están restaurando apps). La protección queda desactivada y el Panel se actualiza cuando termine.</sys:String>
     <sys:String xml:space="preserve" x:Key="Msg_Unexpected_Error">Ocurrió un error inesperado:&#x0a;&#x0a;{0}&#x0a;&#x0a;Los detalles se escribieron en el registro.</sys:String>
+    <sys:String x:Key="Fa_Not_Running">{0} no está en ejecución. Inicia el juego y entra a una partida primero.</sys:String>
+    <sys:String x:Key="Ab_Unsupported">La comparación A/B necesita un CPU X3D con doble CCD (la protección no puede funcionar en este CPU).</sys:String>
+    <sys:String x:Key="Ab_Step_A">A (protección desactivada): {0}</sys:String>
+    <sys:String x:Key="Ab_Step_B">B (protección activada): {0}</sys:String>
+    <sys:String x:Key="Ab_Pausing_A">A (protección desactivada): pausando la protección y restaurando las apps en segundo plano...</sys:String>
+    <sys:String x:Key="Ab_Err_NoPause">La protección no se pausó a tiempo, así que la captura A no sería una medición limpia sin protección.</sys:String>
+    <sys:String x:Key="Ab_Err_Pending">Algunas apps aún no se pudieron restaurar (o el registro de recuperación todavía se está procesando), así que la captura A no sería una medición limpia sin protección.</sys:String>
+    <sys:String x:Key="Ab_Chk_A_On">La protección se activó durante la captura A, así que A no es una medición limpia sin protección.</sys:String>
+    <sys:String x:Key="Ab_Chk_Emergency">Se ejecutó una restauración de emergencia durante la prueba A/B.</sys:String>
+    <sys:String x:Key="Ab_Err_NoStart">La protección no se activó para {0}. ¿El juego sigue en ejecución?</sys:String>
+    <sys:String x:Key="Ab_Chk_B_Stopped">La protección se detuvo durante la captura B, así que B no es una medición limpia con protección.</sys:String>
+    <sys:String x:Key="Ab_Chk_B_Changed">La sesión de juego cambió durante la captura B.</sys:String>
+    <sys:String x:Key="Ab_Chk_B_Emergency">Se ejecutó una restauración de emergencia durante la prueba A/B, así que B no es una medición limpia con protección.</sys:String>
+    <sys:String x:Key="Ab_Done">Comparación A/B lista. Ambas capturas se guardaron en la carpeta de informes.</sys:String>
+    <sys:String x:Key="Ab_Done_NoJson">Comparación A/B lista. Nota: al menos un resultado JSON no se pudo guardar (ver registro); los archivos CSV están en la carpeta de informes.</sys:String>
+    <sys:String x:Key="Ab_Failed">La comparación A/B falló: {0}</sys:String>
+    <sys:String x:Key="Ab_Summary">{0}: con protección, FPS promedio {1}, mínimo 1% {2}, mínimo 0.1% {3} (A {4:HH:mm}, B {5:HH:mm}). Modo de presentación: A {6} ({7}%), B {8} ({9}%).</sys:String>
+    <sys:String xml:space="preserve" x:Key="Graph_Caption">{0:N0} frames  |  promedio {1:0.00} ms (línea discontinua)  |  peor {2:0.0} ms  |  escala 0-{3:0.0} ms</sys:String>
+    <sys:String xml:space="preserve" x:Key="Graph_Clipped">  |  los picos más altos se recortan arriba</sys:String>
+    <sys:String x:Key="Msg_Import_Write_Failed">no se pudo escribir el archivo de configuración (ver registro)</sys:String>
+    <sys:String x:Key="Msg_Import_Engine_Not_Applied">La configuración se importó, pero la protección no se pudo cambiar a {0} ahora mismo. Usa el botón Pausar / Reanudar.</sys:String>
 </ResourceDictionary>

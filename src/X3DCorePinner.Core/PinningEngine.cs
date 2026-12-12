@@ -429,14 +429,29 @@ public sealed class PinningEngine : IDisposable
                 _sessionStart = DateTime.Now;
                 _sessionPinnedTotal = 0;
             }
-            int pinned = PinPass(snap, seq);
+            int pinned = PinPass(snap, seq, out bool invalidAtStart);
+            if (invalidAtStart)
+            {
+                // The game was gone (or delisted) in the snapshot the pass used: no session.
+                // Nothing was pinned, so there is nothing to restore and Protecting is not published.
+                lock (_gate) { _currentGame = null; _sessionGen++; }
+                Log.Info($"{game} is no longer running or listed; protection was not started.");
+                return;
+            }
             lock (_gate) _sessionPinnedTotal = pinned;
             SetState(EngineState.Protecting);
             SessionStarted?.Invoke(new SessionInfo(game, DateTime.Now, pinned, TimeSpan.Zero, 0));
         }
         else
         {
-            int added = PinPass(snap, seq);
+            int added = PinPass(snap, seq, out bool invalid);
+            if (invalid)
+            {
+                // Newer process information shows the session's game is gone or no longer
+                // eligible: close it now (restoring its pins); a successor starts on the next check.
+                EndSessionIfActive("game no longer running or listed");
+                return;
+            }
             if (added > 0) lock (_gate) _sessionPinnedTotal += added;
         }
     }
@@ -517,8 +532,9 @@ public sealed class PinningEngine : IDisposable
         {
             var dur = DateTime.Now - start;
             Log.Ok($"{game} session ended ({reason}) after {dur.TotalMinutes:0} min. Restored {restored} process(es).");
-            if (_topology.IsDualCcdX3D && _running)
-                SetState(EngineState.Watching);
+            // Always publish a truthful state: a closed session is never reported as Protecting.
+            if (_topology.IsDualCcdX3D)
+                SetState(_running ? EngineState.Watching : EngineState.Paused);
             SessionEnded?.Invoke(new SessionInfo(game, start, total, dur, restored));
         }
     }
@@ -537,11 +553,18 @@ public sealed class PinningEngine : IDisposable
         return games.FirstOrDefault(g => IsEligibleRunning(snap, g));
     }
 
+    /// <summary>
+    /// A game may hold (or start) a session only while it is listed in the CURRENT configuration,
+    /// running in the given snapshot, and its profile allows protection. All three are read from
+    /// the same config instance, so removing, resetting or importing the list ends a session.
+    /// </summary>
     private bool IsEligibleRunning(ProcessSnapshot snap, string game)
     {
-        if (!snap.HasAny(game)) return false;
         AppConfig cfg;
         lock (_gate) cfg = _config;
+        string name = ProcessNames.StripExe(game);
+        if (!cfg.Games.Any(g => string.Equals(ProcessNames.StripExe(g), name, StringComparison.OrdinalIgnoreCase))) return false;
+        if (!snap.HasAny(game)) return false;
         return cfg.ProfileFor(game)?.Protect ?? true;
     }
 
@@ -618,8 +641,17 @@ public sealed class PinningEngine : IDisposable
     /// rewrite the journal with what actually changed. A crash at any point leaves a journal
     /// that covers every process that may have been changed.
     /// </summary>
-    private int PinPass(ProcessSnapshot snap, long seqAtSnapshot, EventScope? ev = null)
+    private int PinPass(ProcessSnapshot snap, long seqAtSnapshot, EventScope? ev = null) =>
+        PinPass(snap, seqAtSnapshot, out _, ev);
+
+    /// <param name="sessionInvalid">
+    /// True when the active session no longer holds for the snapshot actually used (its game is
+    /// not running, not listed, or not eligible). Nothing was pruned or pinned; the caller must
+    /// reconcile the session (end it, restore) before anything runs under a successor's policy.
+    /// </param>
+    private int PinPass(ProcessSnapshot snap, long seqAtSnapshot, out bool sessionInvalid, EventScope? ev = null)
     {
+        sessionInvalid = false;
         lock (_mutation)
         {
             // Another mutation section ran after this snapshot was taken: it may have pinned a
@@ -630,16 +662,18 @@ public sealed class PinningEngine : IDisposable
             ulong target = TargetMask;
             if (target == 0) return 0;
 
-            if (ev != null)
+            // Every pass (tick or event) re-validates its session against THIS snapshot.
+            string? sessionGame;
+            lock (_gate)
             {
-                string? current;
-                lock (_gate)
-                {
-                    if (!_running || _currentGame == null || _sessionGen != ev.SessionGen) return 0;
-                    current = _currentGame;
-                }
-                // A live eligible game must still be running in this (fresh) snapshot.
-                if (!IsEligibleRunning(snap, current)) return 0;
+                if (ev != null && (!_running || _sessionGen != ev.SessionGen)) return 0;
+                sessionGame = _currentGame;
+            }
+            if (sessionGame == null) return 0;
+            if (!IsEligibleRunning(snap, sessionGame))
+            {
+                sessionInvalid = ev == null; // events just decline; the tick reconciles
+                return 0;
             }
 
             // A previous run's journal must be resolved BEFORE planning: recovery may change the

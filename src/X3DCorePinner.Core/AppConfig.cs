@@ -165,10 +165,13 @@ public sealed class AppConfig
             reason = $"it was written by a newer version (config version {cfg.ConfigVersion})";
             return null;
         }
+        // Null-field policy: an explicit null for Games or BackgroundApps means a damaged export
+        // (a real export always writes both lists) and is rejected rather than silently clearing
+        // the user's lists. Profiles may be null or absent (exports from v1.2 have none): empty.
+        if (cfg.Games == null) { reason = "the Games list is missing (null)"; return null; }
+        if (cfg.BackgroundApps == null) { reason = "the Background apps list is missing (null)"; return null; }
         try
         {
-            cfg.Games ??= new List<string>();
-            cfg.BackgroundApps ??= new List<string>();
             cfg.Profiles ??= new List<GameProfile>();
             Migrate(cfg);
             cfg.Normalize();

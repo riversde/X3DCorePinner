@@ -1043,8 +1043,13 @@ Check(AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"ConfigVersion\":99}", ou
       "F3: a newer config version is rejected");
 Check(AppConfig.ParseImport("{\"Games\":[\"  \",\"\"],\"BackgroundApps\":[\"chrome.exe\"]}", out _) == null,
       "F3: games that normalize to nothing are rejected");
-Check(AppConfig.ParseImport("{\"Games\":null,\"BackgroundApps\":null}", out _) == null && AppConfig.ParseImport("[1,2", out _) == null,
-      "F3: null lists and broken JSON are rejected without throwing");
+Check(AppConfig.ParseImport("{\"Games\":null,\"BackgroundApps\":[\"chrome.exe\"]}", out _) == null,
+      "F3a: Games:null is rejected");
+Check(AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"BackgroundApps\":null}", out var whyBg) == null && whyBg.Contains("Background"),
+      "F3a: BackgroundApps:null is rejected (never silently clears the list)");
+Check(AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"BackgroundApps\":[],\"Profiles\":null}", out _)?.Profiles.Count == 0,
+      "F3a: Profiles:null imports as no profiles (v1.2 exports)");
+Check(AppConfig.ParseImport("[1,2", out _) == null, "F3: broken JSON is rejected without throwing");
 Check(new SessionRecord("g", DateTime.Now, 1, 90, 1).Duration == "1h 30m" && new SessionRecord("g", DateTime.Now, 1, 59.6, 1).Duration == "1h 0m",
       "F5: duration formatted from whole minutes (90 -> 1h 30m)");
 
@@ -1056,6 +1061,89 @@ evF4.Add(t0F4.AddSeconds(1), 0.0, vCacheUtilPct: 60, freqUtilPct: 5);
 for (int i = 2; i <= 110; i++) evF4.Add(t0F4.AddSeconds(i), 0.0);
 Check(!evF4.ResidencyConfirmed && evF4.Status == DriverHealthStatus.NotParking,
       "F4: stale/insufficient residency evidence expires and never confirms steering");
+
+
+// ===================== v1.3 verification round 1 (REVIEW-v1.3-chatgpt-verify-round1.md) =====================
+
+// V1a: the active game is removed from Games while it keeps running -> session ends, its pins restored, nothing new written
+var cfgV1 = bgCfg.Clone(); cfgV1.Games.Add("other.exe"); cfgV1.Normalize();
+var sV1 = new FakeSource();
+sV1.Add(30, 1, "Game", ALL); sV1.Add(12, 1, "discord", ALL);
+var eV1 = Eng(topo, cfgV1, sV1, null);
+eV1.Tick(ct);
+Check(sV1[12].Mask == FQ, "V1a setup: discord pinned in the game.exe session");
+var cfgV1b = cfgV1.Clone(); cfgV1b.Games.RemoveAll(g => g.StartsWith("game", StringComparison.OrdinalIgnoreCase)); cfgV1b.Normalize();
+eV1.UpdateConfig(cfgV1b);
+sV1.Add(10, 30, "chrome", 0xF); sV1.Add(11, 1, "discord", 0xF0);
+eV1.Tick(ct);
+Check(eV1.State != EngineState.Protecting && eV1.CurrentGame == null, $"V1a: removed active game ends the session (state {eV1.State}, current {eV1.CurrentGame})");
+Check(sV1[10].Mask == 0xF && sV1[10].AllOpens == 0 && sV1[11].Mask == 0xF0 && sV1[12].Mask == ALL,
+      "V1a: no new opens/writes after removal; the old session's pins are restored");
+// V1b: removed active game + a listed successor whose profile excludes chrome
+var cfgV1c = bgCfg.Clone(); cfgV1c.Games.Add("other.exe");
+cfgV1c.Profiles.Add(new GameProfile { Exe = "other.exe", RemoveApps = new() { "chrome.exe" } }); cfgV1c.Normalize();
+var sV1c = new FakeSource();
+sV1c.Add(30, 1, "Game", ALL);
+var eV1c = Eng(topo, cfgV1c, sV1c, null);
+eV1c.Tick(ct);
+var cfgV1d = cfgV1c.Clone(); cfgV1d.Games.RemoveAll(g => g.StartsWith("game", StringComparison.OrdinalIgnoreCase)); cfgV1d.Normalize();
+eV1c.UpdateConfig(cfgV1d);
+sV1c.Add(31, 1, "other", ALL); sV1c.Add(10, 1, "chrome", 0xF);
+eV1c.Tick(ct); eV1c.Tick(ct);
+Check(sV1c[10].Mask == 0xF && (eV1c.CurrentGame ?? "").Contains("other", StringComparison.OrdinalIgnoreCase),
+      $"V1b: successor's profile applies after the active game was removed (current {eV1c.CurrentGame})");
+
+// V2: a poll whose snapshot is retaken must re-validate the session before pinning
+foreach (bool successor in new[] { false, true })
+{
+    var cfgV2 = bgCfg.Clone(); cfgV2.Games.Add("other.exe");
+    cfgV2.Profiles.Add(new GameProfile { Exe = "other.exe", RemoveApps = new() { "chrome.exe" } }); cfgV2.Normalize();
+    var sV2 = new FakeSource();
+    sV2.Add(30, 1, "Game", ALL);
+    var stV2 = new FakeStartSource();
+    var eV2 = new PinningEngine(topo, cfgV2, sV2, null, stV2) { GameSettleDelay = TimeSpan.Zero };
+    eV2.Tick(ct); stV2.Start(); eV2.SetRunningForTests(true);
+    bool firedV2 = false; ulong chromeBeforeResume = 0;
+    sV2.AfterSnapshot = () =>
+    {
+        if (firedV2) return; firedV2 = true;                      // the steady poll holds its copied snapshot
+        sV2.Remove(30);
+        if (successor) sV2.Add(31, 1, "other", ALL);
+        sV2.Add(10, 1, "chrome", 0xF); sV2.Add(11, 1, "discord", 0xF0);
+        stV2.Raise(11, "discord.exe");                           // declines (game gone) but forces a retake
+        chromeBeforeResume = sV2[10].Mask;
+    };
+    eV2.Tick(ct);                                                // the held poll resumes
+    sV2.AfterSnapshot = null;
+    string tag = successor ? "successor other.exe" : "no game";
+    Check(firedV2 && chromeBeforeResume == 0xF && sV2[10].Mask == 0xF && sV2[10].AllOpens == 0 && sV2[11].Mask == 0xF0,
+          $"V2 ({tag}): refreshed poll does not pin under the old game's policy");
+    Check(!string.Equals(eV2.CurrentGame, "game.exe", StringComparison.OrdinalIgnoreCase),
+          $"V2 ({tag}): the old game is no longer reported (current {eV2.CurrentGame})");
+    eV2.Tick(ct);
+    Check(sV2[10].Mask == 0xF, $"V2 ({tag}): next poll still respects the successor policy / no game");
+}
+
+// V-gen: a stale event from game A must not write in game B's session, even after B's pins were restored
+var sVg = new FakeSource();
+sVg.Add(30, 1, "Game", ALL);
+var cfgVg = bgCfg.Clone(); cfgVg.Games.Add("other.exe"); cfgVg.Normalize();
+var stVg = new FakeStartSource();
+var eVg = new PinningEngine(topo, cfgVg, sVg, null, stVg) { GameSettleDelay = TimeSpan.Zero };
+eVg.Tick(ct); stVg.Start(); eVg.SetRunningForTests(true);
+sVg.Add(10, 1, "chrome", 0xF);
+bool firedVg = false;
+sVg.AfterSnapshot = () =>
+{
+    if (firedVg) return; firedVg = true;          // A's chrome callback holds its snapshot
+    sVg.Remove(30); sVg.Add(31, 1, "other", ALL);
+    eVg.Tick(ct);                                 // handoff: A ends, B starts and pins chrome
+    eVg.RestoreAllByName();                       // emergency restore in B: chrome back to 0xF
+};
+stVg.Raise(10, "chrome.exe");
+sVg.AfterSnapshot = null;
+Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.OrdinalIgnoreCase) && sVg[10].Mask == 0xF,
+      "V-gen: an event admitted in game A never writes in game B's session");
 
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
 return fails;

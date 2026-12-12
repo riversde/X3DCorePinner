@@ -121,7 +121,7 @@
     <sys:String x:Key="On_dual_CCD_Ryzen_X3D_CPUs_7950X3D_7900X3D_9950X">On dual-CCD Ryzen X3D CPUs (7950X3D, 7900X3D, 9950X3D, 9900X3D) only one CCD has the extra 3D V-Cache. While you play, AMD's driver parks the other CCD so the game lands on the cache cores - but every background app (browser, Discord, launchers, RGB and monitoring tools) lands there too and competes with the game.</sys:String>
     <sys:String x:Key="X3D_Core_Pinner_watches_for_your_games_and_only">X3D Core Pinner watches for your games and, only while one is running, moves the background apps you choose to the frequency CCD. When the game closes, every app goes back to its original affinity. The game process, Windows, security and anti-cheat processes are never touched.</sys:String>
     <sys:String x:Key="Results_depend_on_the_game_and_system_Measure_be">Results depend on the game and system. Measure before and after with Frame analysis. Provided as-is, without warranty (MIT License).</sys:String>
-    <sys:String x:Key="Source_code_and_releases">Source code and releases: </sys:String>
+    <sys:String xml:space="preserve" x:Key="Source_code_and_releases">Source code and releases: </sys:String>
     <sys:String x:Key="Frame_analysis_uses_Intel_PresentMon_MIT_License">Frame analysis uses Intel PresentMon (MIT License, github.com/GameTechDev/PresentMon), downloaded on demand and not bundled.</sys:String>
     <sys:String x:Key="Made_by_PR_FRAG_Not_affiliated_with_AMD_Intel_NV">Made by PR FRAG. Not affiliated with AMD, Intel, NVIDIA or any game publisher.</sys:String>
     <sys:String x:Key="Export_settings">Export settings...</sys:String>
@@ -183,7 +183,7 @@ While it runs, your background apps move to the frequency CCD.</sys:String>
     <sys:String x:Key="Status_Watching_Detail">{0} games in your list. Protection starts automatically when one launches and stops when it closes.</sys:String>
     <sys:String x:Key="Status_NotNeeded_Title">Pinning is not needed on this CPU</sys:String>
     <sys:String x:Key="Status_NotSupported_Title">This CPU is not a dual-CCD X3D</sys:String>
-    <sys:String x:Key="Status_Unsupported_Detail_Suffix"> Diagnostics and frame analysis still work.</sys:String>
+    <sys:String xml:space="preserve" x:Key="Status_Unsupported_Detail_Suffix"> Diagnostics and frame analysis still work.</sys:String>
     <sys:String x:Key="Status_NotNeeded_Pill">Not needed</sys:String>
     <sys:String x:Key="Status_NotSupported_Pill">Not supported</sys:String>
     <sys:String x:Key="Driver_Rarely">rarely</sys:String>
@@ -211,4 +211,25 @@ While it runs, your background apps move to the frequency CCD.</sys:String>
     <sys:String x:Key="Notif_Exclusive_Running">{0} is running and controls protection right now. Wait for it to finish.</sys:String>
     <sys:String x:Key="Notif_Pause_Slow">Pausing is taking longer than expected (apps are still being restored). Protection stays off and the Dashboard updates when it finishes.</sys:String>
     <sys:String xml:space="preserve" x:Key="Msg_Unexpected_Error">An unexpected error occurred:&#x0a;&#x0a;{0}&#x0a;&#x0a;Details were written to the log.</sys:String>
+    <sys:String x:Key="Fa_Not_Running">{0} is not running. Start the game and get into a match first.</sys:String>
+    <sys:String x:Key="Ab_Unsupported">A/B comparison needs a dual-CCD X3D CPU (protection cannot run on this CPU).</sys:String>
+    <sys:String x:Key="Ab_Step_A">A (protection off): {0}</sys:String>
+    <sys:String x:Key="Ab_Step_B">B (protection on): {0}</sys:String>
+    <sys:String x:Key="Ab_Pausing_A">A (protection off): pausing protection and restoring background apps...</sys:String>
+    <sys:String x:Key="Ab_Err_NoPause">Protection did not pause in time, so capture A would not be a clean 'off' measurement.</sys:String>
+    <sys:String x:Key="Ab_Err_Pending">Some apps could not be restored yet (or the crash journal is still being processed), so capture A would not be a clean 'off' measurement.</sys:String>
+    <sys:String x:Key="Ab_Chk_A_On">Protection was turned on during capture A, so A is not a clean 'off' measurement.</sys:String>
+    <sys:String x:Key="Ab_Chk_Emergency">An emergency restore ran during the A/B run.</sys:String>
+    <sys:String x:Key="Ab_Err_NoStart">Protection did not start for {0}. Is the game still running?</sys:String>
+    <sys:String x:Key="Ab_Chk_B_Stopped">Protection stopped during capture B, so B is not a clean 'on' measurement.</sys:String>
+    <sys:String x:Key="Ab_Chk_B_Changed">The game session changed during capture B.</sys:String>
+    <sys:String x:Key="Ab_Chk_B_Emergency">An emergency restore ran during the A/B run, so B is not a clean 'on' measurement.</sys:String>
+    <sys:String x:Key="Ab_Done">A/B comparison done. Both captures are saved in the reports folder.</sys:String>
+    <sys:String x:Key="Ab_Done_NoJson">A/B comparison done. Note: at least one JSON result could not be saved (see log); the CSV files are in the reports folder.</sys:String>
+    <sys:String x:Key="Ab_Failed">A/B comparison failed: {0}</sys:String>
+    <sys:String x:Key="Ab_Summary">{0}: with protection on, average FPS {1}, 1% low {2}, 0.1% low {3} (A {4:HH:mm}, B {5:HH:mm}). Present mode: A {6} ({7}%), B {8} ({9}%).</sys:String>
+    <sys:String xml:space="preserve" x:Key="Graph_Caption">{0:N0} frames  |  average {1:0.00} ms (dashed)  |  worst {2:0.0} ms  |  scale 0-{3:0.0} ms</sys:String>
+    <sys:String xml:space="preserve" x:Key="Graph_Clipped">  |  taller spikes are clipped at the top</sys:String>
+    <sys:String x:Key="Msg_Import_Write_Failed">the settings file could not be written (see log)</sys:String>
+    <sys:String x:Key="Msg_Import_Engine_Not_Applied">Settings were imported, but protection could not be switched {0} right now. Use the Pause / Resume button.</sys:String>
 </ResourceDictionary>
