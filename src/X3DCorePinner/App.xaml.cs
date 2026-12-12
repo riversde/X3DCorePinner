@@ -16,6 +16,9 @@ namespace X3DCorePinner
         private const string ExitEventName = CommandLine.ExitEventName;
 
         private Mutex? _mutex;
+        // Cross-process ownership of process changes and the crash journal (#22). Held for the
+        // app's lifetime; null if a headless command held it too long at startup.
+        private OwnershipLock? _ownership;
         private EventWaitHandle? _showEvent;
         private EventWaitHandle? _exitEvent;
         private EventWaitHandle? _restoreEvent;
@@ -103,9 +106,14 @@ namespace X3DCorePinner
             Tray.RestoreRequested += () => EmergencyRestore();
             Tray.ExitRequested += ExitApp;
 
+            // ---- ownership: wait for a running --restore-all / --cleanup to finish first
+            _ownership = OwnershipLock.TryAcquire(TimeSpan.FromSeconds(60));
+            if (_ownership == null)
+                Log.Error("Another X3D Core Pinner command kept the process-change lock for over 60 s. Protection, recovery and Emergency restore stay off until it is released (they retry when used).");
+
             // ---- crash recovery: restore apps a previous run left on the frequency CCD
             int recovered = 0;
-            try { recovered = Engine.RecoverFromJournal(); }
+            try { if (_ownership != null) recovered = Engine.RecoverFromJournal(); }
             catch (Exception ex) { Log.Error($"Crash recovery failed: {ex.Message}"); }
             if (recovered > 0)
             {
@@ -133,7 +141,7 @@ namespace X3DCorePinner
             }
             catch (Exception ex) { Log.Warn($"Startup task check failed: {ex.Message}"); }
 
-            if (Config.EngineEnabled) Engine.Start();
+            if (Config.EngineEnabled && _ownership != null) Engine.Start();
             OnEngineStateChanged(Engine.State);
 
             bool startInTray = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
@@ -208,15 +216,31 @@ namespace X3DCorePinner
         /// <summary>Emergency restore from the tray, the window or the command line.</summary>
         public (int Exact, int Swept) EmergencyRestore()
         {
+            if (!EnsureOwnership()) return (0, 0);
             EmergencyGeneration++;
             var r = Engine.RestoreAllByName();
             _window?.RefreshAll();
             return r;
         }
 
+        /// <summary>True if this instance owns process changes; retries once without waiting.</summary>
+        private bool EnsureOwnership()
+        {
+            if (_ownership != null) return true;
+            _ownership = OwnershipLock.TryAcquire(TimeSpan.Zero);
+            if (_ownership == null)
+            {
+                Tray.Notify(AppInfo.ProductName, "Another X3D Core Pinner command is changing apps right now. Try again in a moment.");
+                return false;
+            }
+            try { Engine.RecoverFromJournal(); } catch (Exception ex) { Log.Error($"Crash recovery failed: {ex.Message}"); }
+            return true;
+        }
+
         public void ToggleProtection()
         {
             if (Engine.State == EngineState.Unsupported) return;
+            if (!Engine.IsActive && !EnsureOwnership()) return;
             if (ExclusiveOperation != null)
             {
                 Tray.Notify(AppInfo.ProductName, $"{ExclusiveOperation} is running and controls protection right now. Wait for it to finish.");
@@ -322,6 +346,7 @@ namespace X3DCorePinner
             _restoreEvent = null;
             try { ev?.Set(); } catch { }
             try { ev?.Dispose(); xv?.Dispose(); rv?.Dispose(); } catch { }
+            try { _ownership?.Dispose(); } catch { }
             try { _mutex?.ReleaseMutex(); } catch { }
             _mutex?.Dispose();
             base.OnExit(e);

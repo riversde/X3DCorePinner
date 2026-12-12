@@ -528,6 +528,82 @@ sF2[10].Deny = false; sF2[10].Mask = 0xF;
 eF2.Tick(ct);
 Check(jF2.Load(out var esF2) == JournalReadStatus.Ok && esF2.Count(x => x.Pid == 10) == 1, "F2: one journal original per identity");
 
+// ---- v1.3
+// #21: identity is bound to the enumeration - an EARLIER replacement is rejected too
+var s21 = new FakeSource();
+s21.Add(30, 1, "Game", ALL); s21.Add(10, 1, "chrome", ALL);
+s21.ReplaceOnOpen = pid => pid == 10; s21.ReplaceEarlier = true;
+var e21 = Eng(topo, chromeCfg, s21, null);
+e21.Tick(ct);
+Check(s21[10].Mask == ALL && e21.GetPinned().Count == 0, "#21: replacement with an earlier creation time is rejected (enumeration-bound identity)");
+var s21b = new FakeSource();
+s21b.Add(30, 1, "Game", ALL); s21b.Add(10, 1, "chrome", ALL);
+s21b.ReplaceOnOpen = pid => pid == 10; s21b.ReplaceAtSameTime = true; s21b.OmitCreateTime = true;
+Eng(topo, chromeCfg, s21b, null).Tick(ct);
+Check(s21b[10].Mask == ALL, "#21: fallback without creation times still rejects a replacement created at the snapshot time");
+
+// #24: a pinned app that resets its own affinity is left alone (not fought, not re-pinned, not overwritten later)
+var s24 = new FakeSource();
+s24.Add(30, 1, "Game", ALL); s24.Add(10, 1, "chrome", ALL); s24.Add(11, 1, "discord", ALL);
+var cfg24 = prioCfg.Clone(); cfg24.BackgroundApps.Add("discord.exe"); cfg24.Normalize();
+var e24 = Eng(topo, cfg24, s24, null);
+e24.Tick(ct);
+Check(s24[10].Mask == FQ && s24[10].Priority == System.Diagnostics.ProcessPriorityClass.BelowNormal, "#24 setup: chrome pinned with lower priority");
+s24[10].Mask = 0x0F0;  // chrome resets its own affinity
+e24.Tick(ct);
+Check(s24[10].Mask == 0x0F0 && e24.SelfManagedApps.Contains("chrome") && !e24.GetPinned().Any(x => x.Pid == 10),
+      "#24: self-reset noticed, not re-pinned, listed as self-managed");
+Check(s24[10].Priority == System.Diagnostics.ProcessPriorityClass.Normal, "#24: the priority we lowered is put back");
+s24.Remove(30); e24.Tick(ct);
+Check(s24[10].Mask == 0x0F0 && s24[11].Mask == ALL, "#24: at session end its own affinity is kept; other apps restored");
+
+// #26: the remembered tree does not carry into the next game
+var s26 = new FakeSource();
+s26.Add(30, 1, "Game", ALL); s26.Add(31, 30, "Launcher", ALL); s26.Add(32, 31, "chrome", ALL);
+var cfg26 = chromeCfg.Clone(); cfg26.Games.Add("other.exe"); cfg26.Normalize();
+var e26 = Eng(topo, cfg26, s26, null);
+e26.Tick(ct);
+s26.Remove(31); s26.Remove(30);
+e26.Tick(ct); e26.Tick(ct);           // no-game ticks, nothing tracked
+s26.Add(40, 1, "Other", ALL);
+e26.Tick(ct);
+Check(s26[32].Mask == FQ, "#26: former game child is pinned for the next, unrelated game");
+
+// #27: a stale unverified entry does not block a new process that reused its PID
+var s27 = new FakeSource();
+s27.Add(30, 1, "Game", ALL); s27.Add(10, 1, "chrome", FQ, deny: true);
+var j27 = new PinJournal(Path.Combine(tmpDir, "j27.json"));
+j27.Save(new[] { new PinJournalEntry(10, s27[10].Start, "chrome", 0xF0, false) });
+var e27 = Eng(topo, chromeCfg, s27, j27);
+e27.RecoverFromJournal();
+s27.Remove(10); s27.Add(10, 1, "chrome", ALL);   // new instance, same PID
+e27.Tick(ct);
+Check(s27[10].Mask == FQ && e27.GetPinned().Any(x => x.Pid == 10 && x.OriginalMask == ALL), "#27: reused PID with a stale recovery entry is pinned with its own original");
+
+// #28: emergency restore counts apps restored by a deferred recovery
+var s28 = new FakeSource();
+s28.Add(10, 1, "chrome", FQ);
+var j28 = new PinJournal(Path.Combine(tmpDir, "j28.json"));
+j28.Save(new[] { new PinJournalEntry(10, s28[10].Start, "chrome", 0xF, false) });
+var e28 = new PinningEngine(topo, chromeCfg, s28, j28);
+s28.FailSnapshot = true; e28.RecoverFromJournal(); s28.FailSnapshot = false;
+var r28 = e28.RestoreAllByName();
+Check(r28.Exact == 1 && s28[10].Mask == 0xF, $"#28: deferred recovery counted as exact restores ({r28.Exact})");
+
+// #22: cross-process ownership lock (named mutex; unique name for the test)
+string lockName = "X3DCoreCheck-" + Guid.NewGuid().ToString("N");
+using (var held1 = OwnershipLock.TryAcquire(lockName, TimeSpan.Zero))
+{
+    OwnershipLock? other = null;
+    var th = new Thread(() => { other = OwnershipLock.TryAcquire(lockName, TimeSpan.FromMilliseconds(200)); other?.Dispose(); });
+    th.Start(); th.Join();
+    Check(held1 != null && other == null, "#22: a second owner cannot acquire the lock while it is held");
+}
+OwnershipLock? after = null;
+var th2 = new Thread(() => { after = OwnershipLock.TryAcquire(lockName, TimeSpan.FromMilliseconds(200)); after?.Dispose(); });
+th2.Start(); th2.Join();
+Check(after != null, "#22: the lock can be acquired after release");
+
 try { Directory.Delete(tmpDir, true); } catch { }
 
 // 12. Driver health (parking) evaluator
@@ -600,7 +676,16 @@ if (OperatingSystem.IsWindows())
     try { self.SetPriority(gotPrio); Check(self.GetPriority() == gotPrio, "SetPriorityClass (same class)"); } catch (Exception ex) { Check(false, "SetPriorityClass: " + ex.Message); }
     Check(WindowsProcessSource.Instance.GetStartTime(Environment.ProcessId) == self.StartTime, "GetStartTime (query-only) matches the opened handle");
     var taken = ProcessSnapshot.Take(WindowsProcessSource.Instance);
-    Check(taken.IsSameInstance(self) && taken.Count > 10, $"snapshot time is after this process started ({taken.Count} processes)");
+    Check(taken.IsSameInstance(Environment.ProcessId, self) && taken.Count > 10, $"snapshot identifies this process instance ({taken.Count} processes)");
+    // #21: creation times come with the enumeration (NtQuerySystemInformation)
+    var me = taken.ByPid(Environment.ProcessId);
+    Check(!WindowsProcessSource.Instance.UsedFallback && taken.HasCreateTimes, "snapshot carries creation times (no Toolhelp fallback)");
+    Check(me != null && me.CreateTime == self.StartTime && string.Equals(me.Name, "CoreCheck", StringComparison.OrdinalIgnoreCase),
+          $"enumeration-bound identity: name {me?.Name}, creation time matches the handle");
+    var toolhelpMe = ProcessTree.SnapshotEntries().FirstOrDefault(x => x.Pid == Environment.ProcessId);
+    Check(toolhelpMe != null && toolhelpMe.ParentPid == me?.ParentPid, "NT snapshot parent PID matches Toolhelp");
+    Check(WindowsProcessSource.Instance.Query(Environment.ProcessId) is { } q && q.StartTime == self.StartTime && q.Affinity == self.GetAffinity(),
+          "query-only open reads creation time and affinity");
 
     bool elevated = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
         .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
@@ -612,6 +697,54 @@ if (OperatingSystem.IsWindows())
         Check(SecureFolder.IsTrustedFile(sj.FilePath), "secure journal: owned by Administrators, not writable by others");
         Check(sj.Load(out var se) == JournalReadStatus.Ok && se.Count == 1, "secure journal: trusted on load");
         Check(sj.Delete() && !sj.Exists, "secure journal: deleted");
+
+        // #23: rejection paths with real NTFS security
+        var fakeR = new FakeSource();
+        fakeR.Add(1234, 1, "chrome", 0xFFFF0000);
+        var topoR = topo;
+        var cfgR = new AppConfig { Games = new() { "game.exe" }, BackgroundApps = new() { "chrome.exe" } };
+        cfgR.Normalize();
+
+        // (a) a non-admin write permission on the journal file -> rejected, deleted, zero process changes
+        sj.Save(new[] { new PinJournalEntry(1234, fakeR[1234].Start, "chrome", 0xF, false) });
+        var fsec = new FileInfo(sj.FilePath).GetAccessControl();
+        fsec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+            new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null),
+            System.Security.AccessControl.FileSystemRights.Modify, System.Security.AccessControl.AccessControlType.Allow));
+        new FileInfo(sj.FilePath).SetAccessControl(fsec);
+        Check(SecureFolder.CheckFile(sj.FilePath) == SecureFolder.FileTrust.Untrusted, "untrusted journal: Users-writable file detected");
+        new PinningEngine(topoR, cfgR, fakeR, sj).RecoverFromJournal();
+        Check(!sj.Exists && fakeR[1234].AllOpens == 0 && fakeR[1234].Mask == 0xFFFF0000, "untrusted journal (ACL): rejected and deleted, no process opened");
+
+        // (b) a journal owned by the user instead of Administrators -> rejected
+        sj.Save(new[] { new PinJournalEntry(1234, fakeR[1234].Start, "chrome", 0xF, false) });
+        var osec = new FileInfo(sj.FilePath).GetAccessControl();
+        osec.SetOwner(System.Security.Principal.WindowsIdentity.GetCurrent().User!);
+        new FileInfo(sj.FilePath).SetAccessControl(osec);
+        Check(SecureFolder.CheckFile(sj.FilePath) == SecureFolder.FileTrust.Untrusted, "untrusted journal: owner is not Administrators");
+        new PinningEngine(topoR, cfgR, fakeR, sj).RecoverFromJournal();
+        Check(!sj.Exists && fakeR[1234].AllOpens == 0, "untrusted journal (owner): rejected and deleted, no process opened");
+
+        // (c) the data folder is a symbolic link -> refused for reading and writing
+        string ltarget = Path.Combine(Path.GetTempPath(), $"x3d-target-{Guid.NewGuid():N}");
+        string llink = Path.Combine(Path.GetTempPath(), $"x3d-link-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(ltarget);
+        try
+        {
+            Directory.CreateSymbolicLink(llink, ltarget);
+            var lj = new PinJournal(Path.Combine(llink, "pinned.json"), secure: true);
+            Check(!lj.Save(new[] { new PinJournalEntry(1, 1, "chrome", 0xF, false) }) && !File.Exists(Path.Combine(ltarget, "pinned.json")),
+                  "linked data folder: journal not written through the link");
+            File.WriteAllText(Path.Combine(ltarget, "pinned.json"), "{}");
+            Check(lj.Load(out _) == JournalReadStatus.Unavailable && File.Exists(Path.Combine(ltarget, "pinned.json")),
+                  "linked data folder: journal not read or deleted through the link");
+        }
+        catch (Exception ex) { Check(false, "symbolic-link test: " + ex.Message); }
+        finally
+        {
+            try { Directory.Delete(llink); } catch { }
+            try { Directory.Delete(ltarget, true); } catch { }
+        }
         try { Directory.Delete(sdir, true); } catch { }
     }
     else Console.WriteLine("SKIP  secure journal (not elevated)");
@@ -641,6 +774,10 @@ sealed class FakeSource : IProcessSource
     public Action<int>? BeforeSnapshot;
     /// <summary>With ReplaceOnOpen: the replacement's creation time equals the snapshot time (boundary case).</summary>
     public bool ReplaceAtSameTime;
+    /// <summary>With ReplaceOnOpen: the replacement's creation time is EARLIER than the listed one.</summary>
+    public bool ReplaceEarlier;
+    /// <summary>Simulate a snapshot source without creation times (Toolhelp fallback).</summary>
+    public bool OmitCreateTime;
     private long _snapTime;
     /// <summary>Simulates PID reuse between the snapshot and OpenProcess for the given PIDs.</summary>
     public Func<int, bool>? ReplaceOnOpen;
@@ -650,6 +787,12 @@ sealed class FakeSource : IProcessSource
         _p[pid] = new FakeProc { Pid = pid, Parent = parent, Name = name, Mask = mask, Deny = deny, Start = ++_clock };
     public void Remove(int pid) => _p.Remove(pid);
     public long CurrentTime() { _snapTime = ++_clock; return _snapTime; }
+    public ProcessQuery? Query(int pid)
+    {
+        if (!_p.TryGetValue(pid, out var x)) return null;
+        x.QueryOpens++;
+        return new ProcessQuery(x.Start, x.Mask);
+    }
     public long? GetStartTime(int pid)
     {
         if (!_p.TryGetValue(pid, out var x)) return null;
@@ -661,13 +804,14 @@ sealed class FakeSource : IProcessSource
         SnapshotCalls++;
         BeforeSnapshot?.Invoke(SnapshotCalls);
         if (FailSnapshot) throw new System.ComponentModel.Win32Exception(5, "snapshot failed (test)");
-        return _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name)).ToList();
+        return _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name, OmitCreateTime ? 0 : x.Start)).ToList();
     }
     public IProcessHandle? Open(int pid)
     {
         if (!_p.TryGetValue(pid, out var x)) return null;
         if (ReplaceOnOpen?.Invoke(pid) == true)
-            _p[pid] = x = new FakeProc { Pid = pid, Parent = x.Parent, Name = x.Name, Mask = x.Mask, Start = ReplaceAtSameTime ? _snapTime : ++_clock };
+            _p[pid] = x = new FakeProc { Pid = pid, Parent = x.Parent, Name = x.Name, Mask = x.Mask,
+                Start = ReplaceEarlier ? x.Start - 1 : ReplaceAtSameTime ? _snapTime : ++_clock };
         x.OpenCalls++;
         if (x.Deny) throw new UnauthorizedAccessException("Access is denied.");
         return new H(x, this);

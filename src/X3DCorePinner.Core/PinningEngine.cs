@@ -115,6 +115,9 @@ public sealed class PinningEngine : IDisposable
     // re-applies ALL recovery checks (identity, exclusion, still exactly on the frequency CCD).
     private readonly Dictionary<int, PinJournalEntry> _unverified = new();
     private readonly HashSet<string> _deniedNamesLogged = new(StringComparer.OrdinalIgnoreCase);
+    // Apps seen putting themselves back off the frequency CCD while pinned (#24). Informational.
+    private readonly HashSet<string> _selfManaged = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _selfManagedLogged = new(StringComparer.OrdinalIgnoreCase);
     // Every PID seen in the game's process tree this session - kept even if an intermediate
     // launcher exits, so its descendants stay excluded.
     private readonly HashSet<int> _sessionGameTree = new();
@@ -196,6 +199,16 @@ public sealed class PinningEngine : IDisposable
     public bool HasUnresolvedJournal => _recoveryPending;
 
     public ulong TargetMask => _topology.FrequencyCcd?.Mask ?? 0;
+
+    /// <summary>
+    /// Background apps that changed their own CPU affinity back after being pinned (for example
+    /// HWiNFO64 or apps with their own affinity setting). They are left alone for the rest of the
+    /// session instead of being fought over every check.
+    /// </summary>
+    public IReadOnlyCollection<string> SelfManagedApps
+    {
+        get { lock (_gate) return _selfManaged.OrderBy(n => n).ToList(); }
+    }
 
     public IReadOnlyList<PinnedProcess> GetPinned()
     {
@@ -360,9 +373,12 @@ public sealed class PinningEngine : IDisposable
             int added = PinPass(snap);
             if (added > 0) lock (_gate) _sessionPinnedTotal += added;
         }
-        else if (active != null)
+        else
         {
-            EndSessionIfActive("game exited");
+            // A complete snapshot shows no listed game: the remembered tree belongs to a game
+            // that has exited, so forget it (otherwise it would carry into the next game).
+            lock (_gate) _sessionGameTree.Clear();
+            if (active != null) EndSessionIfActive("game exited");
         }
     }
 
@@ -514,7 +530,7 @@ public sealed class PinningEngine : IDisposable
                         {
                             h = _source.Open(e.Pid);
                             if (h == null) continue;                              // exited since the snapshot
-                            if (!snap.IsSameInstance(h)) { h.Dispose(); continue; } // PID reused after the snapshot
+                            if (!snap.IsSameInstance(e.Pid, h)) { h.Dispose(); continue; } // not the listed instance (PID reused)
                             ulong current = h.GetAffinity();
                             if (current == target && !IsInheritedPin(e, h.StartTime, snap))
                             {
@@ -630,40 +646,90 @@ public sealed class PinningEngine : IDisposable
     }
 
     /// <summary>
-    /// Drop tracked records whose process exited or whose PID now belongs to a different
-    /// process (same name, new creation time). Only called with a complete snapshot.
+    /// Re-check every tracked record against a complete snapshot: drop records whose process
+    /// exited or whose PID now belongs to a different process, retire stale recovery entries
+    /// (#27), and notice pinned apps that put themselves back off the frequency CCD (#24).
+    /// Excluded (game-tree) PIDs are never opened, not even to query.
     /// </summary>
     private void ValidateTracked(ProcessSnapshot snap, HashSet<int> excluded)
     {
         List<KeyValuePair<int, PinnedProcess>> pinned;
         List<KeyValuePair<int, DeniedProcess>> denied;
+        List<KeyValuePair<int, PinJournalEntry>> unverified;
         lock (_gate)
         {
             pinned = _pinned.ToList();
             denied = _denied.ToList();
+            unverified = _unverified.ToList();
+        }
+        ulong target = TargetMask;
+
+        // Same instance? Prefer the creation time that came with the snapshot (no open at all).
+        bool? SameInstance(int pid, long recorded)
+        {
+            if (recorded == 0) return true;
+            if (snap.ByPid(pid) is { CreateTime: not 0 } entry) return entry.CreateTime == recorded;
+            return _source.GetStartTime(pid) is long now ? now == recorded : null;
         }
 
         var dropPinned = new List<int>();
+        var selfManaged = new List<PinnedProcess>();
         foreach (var (pid, info) in pinned)
         {
             if (!IsSameLiveProcess(snap, pid, info.Name)) { dropPinned.Add(pid); continue; }
             if (excluded.Contains(pid)) continue; // never opened, not even to query
-            if (info.StartTime != 0 && _source.GetStartTime(pid) is long now && now != info.StartTime) dropPinned.Add(pid);
+            if (SameInstance(pid, info.StartTime) == false) { dropPinned.Add(pid); continue; }
+            if (_source.Query(pid) is not { } q) continue; // cannot tell right now - keep
+            if (info.StartTime != 0 && q.StartTime != info.StartTime) { dropPinned.Add(pid); continue; }
+            if (target != 0 && q.Affinity != target) selfManaged.Add(info);
         }
         var dropDenied = new List<int>();
         foreach (var (pid, info) in denied)
         {
             if (!IsSameLiveProcess(snap, pid, info.Name)) { dropDenied.Add(pid); continue; }
             if (excluded.Contains(pid)) continue;
-            if (info.StartTime != 0 && _source.GetStartTime(pid) is long now && now != info.StartTime) dropDenied.Add(pid);
+            if (SameInstance(pid, info.StartTime) == false) dropDenied.Add(pid);
+        }
+        var dropUnverified = new List<int>();
+        foreach (var (pid, e) in unverified)
+        {
+            if (!IsSameLiveProcess(snap, pid, e.Name)) { dropUnverified.Add(pid); continue; }
+            if (excluded.Contains(pid)) continue;
+            if (SameInstance(pid, e.StartTime) == false) dropUnverified.Add(pid); // PID reused: the recorded instance is gone
         }
 
-        if (dropPinned.Count == 0 && dropDenied.Count == 0) return;
+        foreach (var info in selfManaged)
+        {
+            // We no longer own its affinity. Put back a priority we lowered, then stop tracking it
+            // and do not pin this instance again this session.
+            if (info.PriorityLowered)
+            {
+                try
+                {
+                    using var h = _source.Open(info.Pid);
+                    if (h != null && h.StartTime == info.StartTime && h.GetPriority() == ProcessPriorityClass.BelowNormal)
+                        h.SetPriority(ProcessPriorityClass.Normal);
+                }
+                catch { }
+            }
+            lock (_gate)
+            {
+                _selfManaged.Add(info.Name);
+                _denied[info.Pid] = new DeniedProcess(info.Name, info.StartTime);
+                if (_selfManagedLogged.Add(info.Name))
+                    Log.Info($"{info.Name} set its own CPU affinity back after being pinned. It manages its own affinity, so it is left alone (use its own setting to keep it off the V-Cache CCD).");
+            }
+            dropPinned.Add(info.Pid);
+        }
+
+        if (dropPinned.Count == 0 && dropDenied.Count == 0 && dropUnverified.Count == 0) return;
         lock (_gate)
         {
             foreach (var pid in dropPinned) _pinned.Remove(pid);
-            foreach (var pid in dropDenied) _denied.Remove(pid);
-            if (dropPinned.Count > 0) _journalDirty = true;
+            foreach (var pid in dropDenied)
+                if (!dropPinned.Contains(pid)) _denied.Remove(pid);
+            foreach (var pid in dropUnverified) _unverified.Remove(pid);
+            if (dropPinned.Count > 0 || dropUnverified.Count > 0) _journalDirty = true;
         }
     }
 
@@ -735,7 +801,7 @@ public sealed class PinningEngine : IDisposable
         try
         {
             using var h = _source.Open(e.Pid);
-            if (h == null || !snap.IsSameInstance(h) || h.StartTime != e.StartTime) return RecoverOutcome.Drop;
+            if (h == null || !snap.IsSameInstance(e.Pid, h) || h.StartTime != e.StartTime) return RecoverOutcome.Drop;
             ulong current = h.GetAffinity();
             if (current != target)
             {
@@ -919,8 +985,8 @@ public sealed class PinningEngine : IDisposable
     {
         lock (_mutation)
         {
-            if (_recoveryPending) RecoverFromJournal();
-            int exact = RestoreAll();
+            int recovered = _recoveryPending ? RecoverFromJournal() : 0;
+            int exact = recovered + RestoreAll();
             ulong target = TargetMask;
             if (target == 0) return (exact, 0);
             if (_recoveryPending)
@@ -957,7 +1023,7 @@ public sealed class PinningEngine : IDisposable
                     try
                     {
                         using var h = _source.Open(e.Pid);
-                        if (h == null || !snap.IsSameInstance(h)) continue;
+                        if (h == null || !snap.IsSameInstance(e.Pid, h)) continue;
                         if (h.GetAffinity() != target) continue;
                         h.SetAffinity(all);
                         n++;
