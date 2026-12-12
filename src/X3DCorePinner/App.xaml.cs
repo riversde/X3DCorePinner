@@ -39,6 +39,7 @@ namespace X3DCorePinner
 
         /// <summary>#9: persisted game-session history (JSON lines with retention).</summary>
         public SessionLog SessionHistory { get; private set; } = null!;
+        private volatile int _historyRetentionDays = 30;
 
         // #18: global hotkey (Ctrl+Alt+P) on a hidden message-only window, so it works in tray mode too.
         private HwndSource? _hotkeySource;
@@ -109,6 +110,7 @@ namespace X3DCorePinner
 
             // #9: session history lives next to the logs; retention from the config.
             SessionHistory = new SessionLog(System.IO.Path.Combine(AppInfo.LocalDir, "history.jsonl"));
+            _historyRetentionDays = Config.SessionRetentionDays;
 
             // The pin journal (admin-only %ProgramData%) lets a later start undo pins left by a crash.
             // #8: WMI process-start notifications pin listed apps the moment they start; the
@@ -116,7 +118,14 @@ namespace X3DCorePinner
             Engine = new PinningEngine(Topology, Config.Clone(), journal: PinJournal.CreateDefault(),
                 startSource: new WmiProcessStartSource());
             Engine.SessionStarted += s => Dispatcher.InvokeAsync(() => OnSessionStarted(s));
-            Engine.SessionEnded += s => Dispatcher.InvokeAsync(() => OnSessionEnded(s));
+            Engine.SessionEnded += s =>
+            {
+                // #9: persist on the engine thread, not via the dispatcher: a session that ends while
+                // the app shuts down must still be recorded (a queued UI callback can be discarded).
+                try { SessionHistory.Append(s, _historyRetentionDays); }
+                catch (Exception ex) { Log.Warn($"Session history append failed: {ex.Message}"); }
+                Dispatcher.InvokeAsync(() => OnSessionEnded(s));
+            };
             Engine.StateChanged += st => Dispatcher.InvokeAsync(() => OnEngineStateChanged(st));
 
             // V-Cache driver health: is the frequency CCD parked while the game runs?
@@ -142,7 +151,7 @@ namespace X3DCorePinner
             catch (Exception ex) { Log.Error($"Crash recovery failed: {ex.Message}"); }
             if (recovered > 0)
             {
-                RecoveryMessage = $"The previous run did not exit cleanly. {recovered} background app(s) it had moved to the frequency CCD were set back to their original cores at {DateTime.Now:HH:mm}. Details are in the log.";
+                RecoveryMessage = Ui.L("Recovery_Message", recovered, DateTime.Now);
                 if (Config.Notifications)
                 {
                     // Show it once the tray icon is registered and the message loop runs - a balloon
@@ -178,9 +187,10 @@ namespace X3DCorePinner
             bool startInTray = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
             if (startInTray)
             {
-                if (Config.Notifications && Engine.State != EngineState.Unsupported)
+                // Only announce protection that is really running (owner + loop started).
+                if (Config.Notifications && _ownership != null && Engine.IsRunning)
                     Tray.Notify(Ui.L("Notif_Protection_Active"),
-                        Ui.L("Notif_Protection_Active_Body", Config.Games.Count, Topology.FrequencyCcd?.CpuRange));
+                        Ui.L("Notif_Protection_Active_Body", Config.Games.Count, Topology.FrequencyCcd?.CpuRange ?? "-"));
             }
             else
             {
@@ -236,24 +246,31 @@ namespace X3DCorePinner
                 }
                 Log.Info($"UI language: {lang} (config: {Config.UiLanguage ?? "auto"}, Windows: {System.Globalization.CultureInfo.CurrentUICulture.Name}).");
 
-                var dict = new ResourceDictionary
+                // English first, on its own: it is the fallback for every key.
+                Resources.MergedDictionaries.Add(new ResourceDictionary
                 {
                     Source = new Uri("/X3DCorePinner;component/Resources/Strings.en.xaml", UriKind.Relative)
-                };
+                });
                 if (lang == "es")
                 {
-                    var es = new ResourceDictionary
+                    // Optional overlay: a later merged dictionary wins per key; a key missing here
+                    // still resolves to English, and a failed load leaves the English layer in place.
+                    try
                     {
-                        Source = new Uri("/X3DCorePinner;component/Resources/Strings.es.xaml", UriKind.Relative)
-                    };
-                    foreach (var key in es.Keys.Cast<object>().ToList())
-                        if (es[key] is string value) dict[key] = value;
+                        Resources.MergedDictionaries.Add(new ResourceDictionary
+                        {
+                            Source = new Uri("/X3DCorePinner;component/Resources/Strings.es.xaml", UriKind.Relative)
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"Spanish UI strings could not be loaded, using English: {ex.Message}");
+                    }
                 }
-                Resources.MergedDictionaries.Add(dict);
             }
             catch (Exception ex)
             {
-                Log.Warn($"UI language setup failed, keeping English: {ex.Message}");
+                Log.Error($"UI strings could not be loaded: {ex.Message}");
             }
         }
 
@@ -394,14 +411,17 @@ namespace X3DCorePinner
             return r;
         }
 
-        /// <summary>True if this instance owns process changes; retries once without waiting.</summary>
-        private bool EnsureOwnership()
+        /// <summary>
+        /// True if this instance owns process changes (retries once without waiting) and the crash
+        /// journal was processed. Every path that starts protection or changes processes calls it.
+        /// </summary>
+        public bool EnsureOwnership()
         {
             if (_ownership != null) return true;
             _ownership = OwnershipLock.TryAcquire(TimeSpan.Zero);
             if (_ownership == null)
             {
-                Tray.Notify(AppInfo.ProductName, "Another X3D Core Pinner command is changing apps right now. Try again in a moment.");
+                Tray.Notify(AppInfo.ProductName, Ui.L("Notif_Ownership_Busy"));
                 return false;
             }
             try { Engine.RecoverFromJournal(); } catch (Exception ex) { Log.Error($"Crash recovery failed: {ex.Message}"); }
@@ -414,13 +434,13 @@ namespace X3DCorePinner
             if (!Engine.IsActive && !EnsureOwnership()) return;
             if (ExclusiveOperation != null)
             {
-                Tray.Notify(AppInfo.ProductName, $"{ExclusiveOperation} is running and controls protection right now. Wait for it to finish.");
+                Tray.Notify(AppInfo.ProductName, Ui.L("Notif_Exclusive_Running", ExclusiveOperation));
                 return;
             }
             if (Engine.IsActive)
             {
                 if (!Engine.Stop())
-                    Tray.Notify(AppInfo.ProductName, "Pausing is taking longer than expected (apps are still being restored). Protection stays off and the Dashboard updates when it finishes.");
+                    Tray.Notify(AppInfo.ProductName, Ui.L("Notif_Pause_Slow"));
                 Config.EngineEnabled = false;
             }
             else
@@ -444,16 +464,13 @@ namespace X3DCorePinner
             DriverHealth.Start();
             if (Config.Notifications)
                 Tray.Notify(Ui.L("Notif_Game_Protected"),
-                    Ui.L("Notif_Game_Protected_Body", s.Game, s.ProcessesPinned, Topology.FrequencyCcd?.CpuRange));
+                    Ui.L("Notif_Game_Protected_Body", s.Game, s.ProcessesPinned, Topology.FrequencyCcd?.CpuRange ?? "-"));
             _window?.RefreshAll();
         }
 
         private void OnSessionEnded(SessionInfo s)
         {
             DriverHealth.Stop();
-            // #9: persist the finished session (append-only JSON lines, with retention).
-            try { SessionHistory.Append(s, Config.SessionRetentionDays); }
-            catch (Exception ex) { Log.Warn($"Session history append failed: {ex.Message}"); }
             if (Config.Notifications)
                 Tray.Notify(Ui.L("Notif_Session_Ended"),
                     Ui.L("Notif_Session_Ended_Body", s.Game, Math.Round(s.Duration.TotalMinutes), s.ProcessesRestored));
@@ -490,7 +507,7 @@ namespace X3DCorePinner
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
             Log.Error($"UI error: {e.Exception}");
-            MessageBox.Show($"An unexpected error occurred:\n\n{e.Exception.Message}\n\nDetails were written to the log.",
+            MessageBox.Show(Ui.L("Msg_Unexpected_Error", e.Exception.Message),
                 AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
             e.Handled = true;
         }

@@ -121,7 +121,10 @@ public sealed class AppConfig
     public AppConfig Clone() =>
         JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(this, JsonOpts), JsonOpts) ?? CreateDefault();
 
-    public void Save()
+    public void Save() => TrySave();
+
+    /// <summary>Save via a temporary file + replace. Returns false (and logs) when it failed.</summary>
+    public bool TrySave()
     {
         try
         {
@@ -130,11 +133,49 @@ public sealed class AppConfig
             string tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
             File.Move(tmp, FilePath, overwrite: true);
+            return true;
         }
         catch (Exception ex)
         {
             Log.Error($"Config save failed: {ex.Message}");
+            return false;
         }
+    }
+
+    /// <summary>Largest settings file accepted by Import (a real config is a few KB).</summary>
+    public const long MaxImportBytes = 1024 * 1024;
+
+    /// <summary>Highest ConfigVersion this build understands.</summary>
+    public const int CurrentConfigVersion = 2;
+
+    /// <summary>
+    /// #18: parse and validate an exported settings file. Returns null with a reason when the
+    /// file is not usable: not JSON, a newer (unknown) config version, or no games left after
+    /// normalization. Never throws.
+    /// </summary>
+    public static AppConfig? ParseImport(string json, out string reason)
+    {
+        reason = "";
+        AppConfig? cfg;
+        try { cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOpts); }
+        catch (Exception ex) { reason = "not a valid settings file (" + ex.Message + ")"; return null; }
+        if (cfg == null) { reason = "the file is empty"; return null; }
+        if (cfg.ConfigVersion > CurrentConfigVersion)
+        {
+            reason = $"it was written by a newer version (config version {cfg.ConfigVersion})";
+            return null;
+        }
+        try
+        {
+            cfg.Games ??= new List<string>();
+            cfg.BackgroundApps ??= new List<string>();
+            cfg.Profiles ??= new List<GameProfile>();
+            Migrate(cfg);
+            cfg.Normalize();
+        }
+        catch (Exception ex) { reason = "its contents are invalid (" + ex.Message + ")"; return null; }
+        if (cfg.Games.Count == 0) { reason = "it contains no games"; return null; }
+        return cfg;
     }
 
     /// <summary>Trim, lower-case, add ".exe", de-duplicate, clamp numbers.</summary>

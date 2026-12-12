@@ -24,7 +24,9 @@ public static class UpdateChecker
 
     private static HttpClient CreateClient()
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        // One GET, no redirects: a redirect would be a second request the user did not opt into.
+        var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        var c = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
         c.DefaultRequestHeaders.UserAgent.ParseAdd("X3DCorePinner (update check)");
         c.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         return c;
@@ -46,9 +48,14 @@ public static class UpdateChecker
             }
             await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
-            if (!doc.RootElement.TryGetProperty("tag_name", out var tagEl)) return null;
-            string? tag = tagEl.GetString();
-            if (string.IsNullOrWhiteSpace(tag)) return null;
+            string? tag = doc.RootElement.TryGetProperty("tag_name", out var tagEl) && tagEl.ValueKind == JsonValueKind.String
+                ? tagEl.GetString()
+                : null;
+            if (string.IsNullOrWhiteSpace(tag))
+            {
+                Log.Info("Update check: the release information had no version tag; skipping.");
+                return null;
+            }
 
             string latest = tag.Trim().TrimStart('v', 'V');
             string url = doc.RootElement.TryGetProperty("html_url", out var urlEl) && urlEl.GetString() is { } u

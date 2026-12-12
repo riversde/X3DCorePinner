@@ -59,7 +59,8 @@ public sealed class ParkingHealthEvaluator
     {
         get
         {
-            if (_residency.Count == 0) return false;
+            // Enough fresh samples are required; missing evidence never counts as confirmation.
+            if (_residency.Count < MinSamples) return false;
             return _residency.Count(r => r.Margin >= ResidencyMarginPct) / (double)_residency.Count >= ResidencyShareForOk;
         }
     }
@@ -69,7 +70,7 @@ public sealed class ParkingHealthEvaluator
     {
         DriverHealthStatus.Healthy when _residency.Count > 0 && ResidencyConfirmed &&
             (_window.Count == 0 || _window.Average(s => s.ParkedPct) < ParkedThresholdPct) =>
-            "Parking is not measurable while pinned apps keep the frequency CCD awake, but the workload is confirmed on the V-Cache CCD.",
+            "Parking is not measurable while pinned apps keep the frequency CCD awake. CPU load is concentrated on the V-Cache CCD (an aggregate-load heuristic, not a per-game measurement), so no warning is shown.",
         DriverHealthStatus.NotParking =>
             "The game may not be steered to the V-Cache CCD. Check Diagnostics: power plan (Balanced), Game Mode, AMD 3D V-Cache driver service.",
         _ => null
@@ -106,10 +107,9 @@ public sealed class ParkingHealthEvaluator
         if (!_active) return Status;
 
         if (vCacheUtilPct is double v && freqUtilPct is double f && time - _sessionStart >= WarmUp)
-        {
             _residency.Enqueue((time, v - f));
-            while (_residency.Count > 0 && time - _residency.Peek().Time > Window) _residency.Dequeue();
-        }
+        // Expire on EVERY observation, so stale residency evidence cannot keep confirming.
+        while (_residency.Count > 0 && time - _residency.Peek().Time > Window) _residency.Dequeue();
 
         if (frequencyCcdParkedPct is not double pct)
         {

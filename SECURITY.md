@@ -8,7 +8,7 @@ X3D Core Pinner runs with administrator rights (Windows requires them to change 
 - Never opens or modifies game processes. Windows core processes, security software and anti-cheat services are on a built-in skip list that the user cannot override.
 - **No telemetry, no accounts, no analytics.** Nothing about you or your PC is sent anywhere.
 - **One exception, opt-in (1.3.0+):** if you enable *Check for updates at startup*, the app makes a single HTTPS GET to `https://api.github.com/repos/riversde/X3DCorePinner/releases/latest` to compare versions. It sends no data about you or your PC (a standard GitHub API request), notifies you if a newer version exists, and never downloads or installs anything. It is off by default and can be turned off at any time in the Dashboard settings.
-- The only network access is the optional **Frame analysis** download of Intel PresentMon over HTTPS from `api.github.com` / `github.com/GameTechDev`.
+- Network access happens only for two opt-in features: the **Frame analysis** download of Intel PresentMon over HTTPS from `api.github.com` / `github.com/GameTechDev`, and (1.3.0+, off by default) the **update check** described above. Nothing else connects anywhere.
 - Settings, logs and reports stay on your PC (`Data` folder in portable mode, otherwise `%APPDATA%` / `%LOCALAPPDATA%\X3DCorePinner`). Logs contain process names, timings and your Windows account name (when Start with Windows is set up) - nothing else.
 
 ## Hardening

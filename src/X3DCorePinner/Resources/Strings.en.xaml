@@ -175,4 +175,40 @@ While it runs, your background apps move to the frequency CCD.</sys:String>
     <sys:String x:Key="Scan_None">No installed games found in Steam or Epic libraries.</sys:String>
     <sys:String x:Key="Scan_Found">{0} game(s) found. Select and add the ones you play.</sys:String>
     <sys:String x:Key="Scan_Added">Added {0} game(s).</sys:String>
+    <sys:String x:Key="Msg_Import_Settings_Preview">Protection: {0}. Update check: {1}. Ctrl+Alt+P hotkey: {2}.</sys:String>
+    <sys:String x:Key="Word_On">on</sys:String>
+    <sys:String x:Key="Word_Off">off</sys:String>
+    <sys:String x:Key="Status_Protecting_Title">Protecting {0}</sys:String>
+    <sys:String x:Key="Status_Protecting_Detail">Background apps are running on CPUs {0} (frequency CCD). The V-Cache CCD (CPUs {1}) is left to the game.</sys:String>
+    <sys:String x:Key="Status_Watching_Detail">{0} games in your list. Protection starts automatically when one launches and stops when it closes.</sys:String>
+    <sys:String x:Key="Status_NotNeeded_Title">Pinning is not needed on this CPU</sys:String>
+    <sys:String x:Key="Status_NotSupported_Title">This CPU is not a dual-CCD X3D</sys:String>
+    <sys:String x:Key="Status_Unsupported_Detail_Suffix"> Diagnostics and frame analysis still work.</sys:String>
+    <sys:String x:Key="Status_NotNeeded_Pill">Not needed</sys:String>
+    <sys:String x:Key="Status_NotSupported_Pill">Not supported</sys:String>
+    <sys:String x:Key="Driver_Rarely">rarely</sys:String>
+    <sys:String x:Key="Driver_Banner">While {0} runs, the frequency CCD is parked only {1} of the time. AMD's driver normally parks it so the game stays on the V-Cache CCD. Check Diagnostics: Balanced power plan, Game Mode on, AMD 3D V-Cache driver running. Background apps are still being pinned.</sys:String>
+    <sys:String xml:space="preserve" x:Key="Msg_Restore_Confirm">Restore background apps now?&#x0a;&#x0a;Apps X3D Core Pinner moved are put back exactly as they were. Other listed apps that are still limited to the frequency CCD (for example after a crash) go back to all cores. The game, everything it started and apps with any other affinity are not touched.&#x0a;&#x0a;If a game is running, protection re-applies on the next check unless you pause it first.</sys:String>
+    <sys:String x:Key="Msg_Reset_Games">Replace your game list with the default list?</sys:String>
+    <sys:String x:Key="Msg_Reset_Apps">Replace your background app list with the default list?</sys:String>
+    <sys:String x:Key="Msg_Skipped">Skipped (system, security, anti-cheat or one of your games):</sys:String>
+    <sys:String x:Key="Fa_None_Running">None of your listed games is running. Start the game, or type its exe name.</sys:String>
+    <sys:String x:Key="Fa_Enter_Exe">Enter the game's exe name (for example cod.exe) or press Detect.</sys:String>
+    <sys:String x:Key="Fa_Analyzing">Analyzing...</sys:String>
+    <sys:String x:Key="Fa_Done_Json">Done. {0:N0} frames analyzed. CSV and JSON saved to {1}</sys:String>
+    <sys:String x:Key="Fa_Done_NoJson">Done. {0:N0} frames analyzed. CSV saved to {1}; the JSON result could not be saved (see log), so it will not appear in Recent captures.</sys:String>
+    <sys:String x:Key="Fa_Failed">Frame analysis failed: {0}</sys:String>
+    <sys:String x:Key="Fa_Not_Listed">{0} is not in your Games list, so protection would not start for it. Add it on the Games page first.</sys:String>
+    <sys:String xml:space="preserve" x:Key="Ab_Confirm">A/B comparison for {0}:&#x0a;&#x0a;  A: protection paused, {1} s capture&#x0a;  B: protection on, {1} s capture&#x0a;&#x0a;Total about {2} seconds. Go back to the game after pressing OK and play the same kind of scene for both captures (same map and mode). Protection is put back the way it was at the end.</sys:String>
+    <sys:String x:Key="Ab_No_Ownership">A/B comparison needs exclusive control of app changes, and another X3D Core Pinner command holds it right now. Try again in a moment.</sys:String>
+    <sys:String x:Key="Ab_Starting_B">B (protection on): starting protection...</sys:String>
+    <sys:String x:Key="Word_Yes">Yes</sys:String>
+    <sys:String x:Key="Word_No">No</sys:String>
+    <sys:String x:Key="Dlg_Export_Title">Export settings</sys:String>
+    <sys:String x:Key="Dlg_Import_Title">Import settings</sys:String>
+    <sys:String x:Key="Recovery_Message">The previous run did not exit cleanly. {0} background app(s) it had moved to the frequency CCD were set back to their original cores at {1:HH:mm}. Details are in the log.</sys:String>
+    <sys:String x:Key="Notif_Ownership_Busy">Another X3D Core Pinner command is changing apps right now. Try again in a moment.</sys:String>
+    <sys:String x:Key="Notif_Exclusive_Running">{0} is running and controls protection right now. Wait for it to finish.</sys:String>
+    <sys:String x:Key="Notif_Pause_Slow">Pausing is taking longer than expected (apps are still being restored). Protection stays off and the Dashboard updates when it finishes.</sys:String>
+    <sys:String xml:space="preserve" x:Key="Msg_Unexpected_Error">An unexpected error occurred:&#x0a;&#x0a;{0}&#x0a;&#x0a;Details were written to the log.</sys:String>
 </ResourceDictionary>

@@ -171,4 +171,40 @@
     <sys:String x:Key="Scan_None">No se encontraron juegos instalados en las bibliotecas de Steam o Epic.</sys:String>
     <sys:String x:Key="Scan_Found">{0} juego(s) encontrado(s). Selecciona y agrega los que juegues.</sys:String>
     <sys:String x:Key="Scan_Added">{0} juego(s) agregado(s).</sys:String>
+    <sys:String x:Key="Msg_Import_Settings_Preview">Protección: {0}. Búsqueda de actualizaciones: {1}. Atajo Ctrl+Alt+P: {2}.</sys:String>
+    <sys:String x:Key="Word_On">activada</sys:String>
+    <sys:String x:Key="Word_Off">desactivada</sys:String>
+    <sys:String x:Key="Status_Protecting_Title">Protegiendo {0}</sys:String>
+    <sys:String x:Key="Status_Protecting_Detail">Las apps en segundo plano se ejecutan en los CPUs {0} (CCD de frecuencia). El CCD con V-Cache (CPUs {1}) queda para el juego.</sys:String>
+    <sys:String x:Key="Status_Watching_Detail">{0} juegos en tu lista. La protección se activa sola cuando uno se inicia y se detiene cuando se cierra.</sys:String>
+    <sys:String x:Key="Status_NotNeeded_Title">Fijar núcleos no es necesario en este CPU</sys:String>
+    <sys:String x:Key="Status_NotSupported_Title">Este CPU no es un X3D con doble CCD</sys:String>
+    <sys:String x:Key="Status_Unsupported_Detail_Suffix"> Los diagnósticos y el análisis de frames siguen funcionando.</sys:String>
+    <sys:String x:Key="Status_NotNeeded_Pill">No necesario</sys:String>
+    <sys:String x:Key="Status_NotSupported_Pill">No compatible</sys:String>
+    <sys:String x:Key="Driver_Rarely">casi nunca</sys:String>
+    <sys:String x:Key="Driver_Banner">Mientras {0} se ejecuta, el CCD de frecuencia solo está aparcado {1} del tiempo. El controlador de AMD normalmente lo aparca para que el juego se quede en el CCD con V-Cache. Revisa Diagnósticos: plan de energía Equilibrado, Game Mode activo y el controlador AMD 3D V-Cache en ejecución. Las apps en segundo plano se siguen fijando.</sys:String>
+    <sys:String xml:space="preserve" x:Key="Msg_Restore_Confirm">¿Restaurar ahora las apps en segundo plano?&#x0a;&#x0a;Las apps que X3D Core Pinner movió vuelven exactamente a como estaban. Otras apps listadas que sigan limitadas al CCD de frecuencia (por ejemplo tras un cierre inesperado) vuelven a todos los núcleos. El juego, todo lo que inició y las apps con cualquier otra afinidad no se tocan.&#x0a;&#x0a;Si hay un juego en ejecución, la protección se vuelve a aplicar en la siguiente verificación, a menos que la pauses antes.</sys:String>
+    <sys:String x:Key="Msg_Reset_Games">¿Reemplazar tu lista de juegos con la lista predeterminada?</sys:String>
+    <sys:String x:Key="Msg_Reset_Apps">¿Reemplazar tu lista de apps en segundo plano con la lista predeterminada?</sys:String>
+    <sys:String x:Key="Msg_Skipped">Omitidos (sistema, seguridad, anti-trampas o uno de tus juegos):</sys:String>
+    <sys:String x:Key="Fa_None_Running">Ninguno de tus juegos listados está en ejecución. Inicia el juego o escribe el nombre de su ejecutable.</sys:String>
+    <sys:String x:Key="Fa_Enter_Exe">Escribe el nombre del ejecutable del juego (por ejemplo cod.exe) o presiona Detectar.</sys:String>
+    <sys:String x:Key="Fa_Analyzing">Analizando...</sys:String>
+    <sys:String x:Key="Fa_Done_Json">Listo. {0:N0} frames analizados. CSV y JSON guardados en {1}</sys:String>
+    <sys:String x:Key="Fa_Done_NoJson">Listo. {0:N0} frames analizados. CSV guardado en {1}; el resultado JSON no se pudo guardar (ver registro), así que no aparecerá en Capturas recientes.</sys:String>
+    <sys:String x:Key="Fa_Failed">El análisis de frames falló: {0}</sys:String>
+    <sys:String x:Key="Fa_Not_Listed">{0} no está en tu lista de Juegos, así que la protección no se activaría para él. Agrégalo primero en la página Juegos.</sys:String>
+    <sys:String xml:space="preserve" x:Key="Ab_Confirm">Comparación A/B para {0}:&#x0a;&#x0a;  A: protección pausada, captura de {1} s&#x0a;  B: protección activada, captura de {1} s&#x0a;&#x0a;En total unos {2} segundos. Vuelve al juego después de presionar Aceptar y juega el mismo tipo de escena en ambas capturas (mismo mapa y modo). Al final la protección queda como estaba.</sys:String>
+    <sys:String x:Key="Ab_No_Ownership">La comparación A/B necesita control exclusivo de los cambios a las apps, y otro comando de X3D Core Pinner lo tiene ahora mismo. Vuelve a intentarlo en un momento.</sys:String>
+    <sys:String x:Key="Ab_Starting_B">B (protección activada): iniciando protección...</sys:String>
+    <sys:String x:Key="Word_Yes">Sí</sys:String>
+    <sys:String x:Key="Word_No">No</sys:String>
+    <sys:String x:Key="Dlg_Export_Title">Exportar configuración</sys:String>
+    <sys:String x:Key="Dlg_Import_Title">Importar configuración</sys:String>
+    <sys:String x:Key="Recovery_Message">La ejecución anterior no se cerró correctamente. {0} app(s) en segundo plano que había movido al CCD de frecuencia volvieron a sus núcleos originales a las {1:HH:mm}. Los detalles están en el registro.</sys:String>
+    <sys:String x:Key="Notif_Ownership_Busy">Otro comando de X3D Core Pinner está cambiando apps ahora mismo. Vuelve a intentarlo en un momento.</sys:String>
+    <sys:String x:Key="Notif_Exclusive_Running">{0} está en curso y controla la protección ahora mismo. Espera a que termine.</sys:String>
+    <sys:String x:Key="Notif_Pause_Slow">La pausa está tardando más de lo esperado (todavía se están restaurando apps). La protección queda desactivada y el Panel se actualiza cuando termine.</sys:String>
+    <sys:String xml:space="preserve" x:Key="Msg_Unexpected_Error">Ocurrió un error inesperado:&#x0a;&#x0a;{0}&#x0a;&#x0a;Los detalles se escribieron en el registro.</sys:String>
 </ResourceDictionary>

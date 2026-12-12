@@ -42,7 +42,7 @@ public static class GameLibraryScanner
 
     internal static IReadOnlyList<GameSuggestion> ScanSteam(string? steamPath)
     {
-        string root = steamPath ?? DefaultSteamPath();
+        string? root = steamPath ?? DefaultSteamPath();
         if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return Array.Empty<GameSuggestion>();
 
         var libraries = new List<string> { root };
@@ -66,37 +66,44 @@ public static class GameLibraryScanner
             if (!Directory.Exists(appsDir)) continue;
             foreach (string manifest in Directory.EnumerateFiles(appsDir, "appmanifest_*.acf"))
             {
-                var (name, installDir) = ParseAcf(File.ReadAllText(manifest));
-                if (string.IsNullOrWhiteSpace(name)) continue;
-                var exes = new List<string>();
-                if (!string.IsNullOrWhiteSpace(installDir))
+                // One unreadable manifest or game folder must not discard the rest of the scan.
+                try
                 {
-                    string gameDir = Path.Combine(appsDir, "common", installDir);
-                    if (Directory.Exists(gameDir))
+                    var (name, installDir) = ParseAcf(File.ReadAllText(manifest));
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    var exes = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(installDir))
                     {
-                        // Top-level exes only; skip obvious helpers. Exe names are stored
-                        // lower-case with .exe, matching the Games list format.
-                        foreach (string exe in Directory.EnumerateFiles(gameDir, "*.exe")
-                                     .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-                                     .Take(8))
+                        string gameDir = Path.Combine(appsDir, "common", installDir);
+                        if (Directory.Exists(gameDir))
                         {
-                            string fn = Path.GetFileName(exe);
-                            if (IsHelperExe(fn)) continue;
-                            exes.Add(fn.ToLowerInvariant());
+                            // Top-level exes only; helpers are filtered BEFORE the limit. Exe names
+                            // are stored lower-case with .exe, matching the Games list format.
+                            exes.AddRange(Directory.EnumerateFiles(gameDir, "*.exe")
+                                .Select(f => Path.GetFileName(f))
+                                .Where(fn => !IsHelperExe(fn))
+                                .OrderBy(fn => fn, StringComparer.OrdinalIgnoreCase)
+                                .Take(8)
+                                .Select(fn => fn.ToLowerInvariant()));
                         }
                     }
+                    results.Add(new GameSuggestion(name, "Steam", exes));
                 }
-                results.Add(new GameSuggestion(name, "Steam", exes));
+                catch (Exception ex)
+                {
+                    Log.Info($"Steam scan: skipped {Path.GetFileName(manifest)} ({ex.Message}).");
+                }
             }
         }
         return results;
     }
 
-    private static bool IsHelperExe(string fileName)
+    internal static bool IsHelperExe(string fileName)
     {
         string n = fileName.ToLowerInvariant();
         return n.Contains("unins") || n.Contains("vcredist") || n.Contains("directx")
-            || n.Contains("crashreport") || n.Contains("eac") || n.Contains("battlEye")
+            || n.Contains("crashreport") || n.Contains("crashhandler")
+            || n.Contains("easyanticheat") || n.StartsWith("eac") || n.Contains("battleye")
             || n.StartsWith("dxsetup") || n.StartsWith("setup");
     }
 

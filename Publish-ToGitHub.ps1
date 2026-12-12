@@ -134,8 +134,21 @@ if ($LASTEXITCODE -ne 0) {
     } else {
         Write-Host "Visibility: $current (unchanged)."
     }
-    & git remote get-url origin *> $null
-    if ($LASTEXITCODE -ne 0) { Invoke-Native git @('remote', 'add', 'origin', "https://github.com/$login/$RepoName.git") | Out-Null }
+    # Read back what we just set: never push when -Private did not take effect.
+    if ($Private) {
+        $after = (& gh repo view "$login/$RepoName" --json visibility --jq .visibility).Trim()
+        if ($after -ne 'PRIVATE') { throw "Visibility of $login/$RepoName is '$after', not PRIVATE. Nothing was pushed." }
+    }
+    $originUrl = (& git remote get-url origin 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $originUrl) {
+        Invoke-Native git @('remote', 'add', 'origin', "https://github.com/$login/$RepoName.git") | Out-Null
+    } else {
+        # Push only to the repository that was inspected above (https or ssh form, optional .git).
+        $pattern = '(?i)github\.com[:/]' + [regex]::Escape($login) + '/' + [regex]::Escape($RepoName) + '(\.git)?/?$'
+        if ($originUrl.Trim() -notmatch $pattern) {
+            throw "origin points to '$($originUrl.Trim())', not $login/$RepoName. Fix the remote (git remote set-url origin https://github.com/$login/$RepoName.git) and run again. Nothing was pushed."
+        }
+    }
     Invoke-Native git @('push', '-u', 'origin', 'main') | Out-Null
 }
 & gh repo edit "$login/$RepoName" --add-topic ryzen --add-topic x3d --add-topic amd --add-topic gaming --add-topic cpu-affinity --add-topic wpf --add-topic presentmon *> $null

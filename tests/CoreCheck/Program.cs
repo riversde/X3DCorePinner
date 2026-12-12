@@ -876,6 +876,187 @@ for (int i = 1; i <= 5; i++)
     ev25c.Add(DateTime.Now.AddSeconds(i), 0.0, vCacheUtilPct: 5, freqUtilPct: 45);  // workload on frequency CCD
 Check(ev25c.Status == DriverHealthStatus.NotParking, "#25: workload NOT on V-Cache -> still warns");
 
+
+// ===================== v1.3 review round 1 (REVIEW-v1.3-chatgpt-findings.md) =====================
+
+// R4-B1: an event snapshot taken BEFORE a tick pinned discord must not drop discord's restore record
+var sR1 = new FakeSource();
+sR1.Add(30, 1, "Game", ALL); sR1.Add(10, 1, "chrome", ALL);
+var stR1 = new FakeStartSource();
+var jR1 = new PinJournal(Path.Combine(tmpDir, "r4b1", "pinned.json"));
+var eR1 = new PinningEngine(topo, bgCfg, sR1, jR1, stR1) { GameSettleDelay = TimeSpan.Zero };
+eR1.Tick(ct); stR1.Start(); eR1.SetRunningForTests(true);
+sR1.Add(12, 1, "chrome", ALL);                       // the app whose start raises the event
+bool firedR1 = false;
+sR1.AfterSnapshot = () =>
+{
+    if (firedR1) return; firedR1 = true;
+    sR1.Add(11, 1, "discord", 0xF0);                 // discord starts after the event's snapshot was copied...
+    eR1.Tick(ct);                                    // ...and a poll pins it before the event applies
+};
+stR1.Raise(12, "chrome.exe");
+sR1.AfterSnapshot = null;
+Check(sR1[11].Mask == FQ && eR1.GetPinned().Any(x => x.Pid == 11), "R4-B1: a poll's pin survives an older event snapshot (in memory)");
+Check(jR1.Load(out var esR1) == JournalReadStatus.Ok && esR1.Any(x => x.Pid == 11), "R4-B1: ... and in the journal");
+Check(sR1[12].Mask == FQ, "R4-B1: the event still pins the app that started");
+sR1.Remove(30); eR1.Tick(ct);
+Check(sR1[11].Mask == 0xF0, "R4-B1: ... and is restored to its original at game exit");
+
+// R4-B2d: an event pass acts only on the process that started (others wait for the tick)
+var sR2d = new FakeSource();
+sR2d.Add(30, 1, "Game", ALL);
+var stR2d = new FakeStartSource();
+var eR2d = new PinningEngine(topo, bgCfg, sR2d, null, stR2d) { GameSettleDelay = TimeSpan.Zero };
+eR2d.Tick(ct); stR2d.Start(); eR2d.SetRunningForTests(true);
+sR2d.Add(11, 1, "discord", ALL); sR2d.Add(10, 1, "chrome", ALL);
+stR2d.Raise(10, "chrome.exe");
+Check(sR2d[10].Mask == FQ && sR2d[11].Mask == ALL, "R4-B2d: event pins only the notified PID");
+eR2d.Tick(ct);
+Check(sR2d[11].Mask == FQ, "R4-B2d: the tick (backstop) pins the rest");
+
+// R4-B2a: the game exits before the notification is handled -> nothing is pinned
+var sR2 = new FakeSource();
+sR2.Add(30, 1, "Game", ALL);
+var stR2 = new FakeStartSource();
+var eR2 = new PinningEngine(topo, bgCfg, sR2, null, stR2) { GameSettleDelay = TimeSpan.Zero };
+eR2.Tick(ct); stR2.Start(); eR2.SetRunningForTests(true);
+sR2.Add(10, 1, "chrome", ALL); sR2.Add(11, 1, "discord", ALL);
+sR2.Remove(30);                                      // game gone, no tick yet
+stR2.Raise(10, "chrome.exe");
+Check(sR2[10].Mask == ALL && sR2[11].Mask == ALL && eR2.PendingRestoreCount == 0, "R4-B2: no event pin once the game has exited");
+// R4-B2b: a known game descendant whose launcher and root vanished is not pinned by an event
+var sR2b = new FakeSource();
+sR2b.Add(30, 1, "Game", ALL); sR2b.Add(31, 30, "Launcher", ALL); sR2b.Add(32, 31, "chrome", ALL);
+var stR2b = new FakeStartSource();
+var eR2b = new PinningEngine(topo, bgCfg, sR2b, null, stR2b) { GameSettleDelay = TimeSpan.Zero };
+eR2b.Tick(ct); stR2b.Start(); eR2b.SetRunningForTests(true);
+sR2b.Remove(30); sR2b.Remove(31);
+int opensR2b = sR2b[32].AllOpens;
+stR2b.Raise(32, "chrome.exe");
+Check(sR2b[32].Mask == ALL && sR2b[32].AllOpens == opensR2b, "R4-B2: former game descendant not opened by an event after the game exited");
+// R4-B2c: an in-flight event cannot pin after Stop() returned true (real loop)
+var sR2c = new FakeSource();
+sR2c.Add(30, 1, "Game", ALL);
+var stR2c = new FakeStartSource();
+var eR2c = new PinningEngine(topo, bgCfg, sR2c, null, stR2c) { GameSettleDelay = TimeSpan.Zero };
+eR2c.Start();
+Check(WaitFor(() => eR2c.State == EngineState.Protecting), "R4-B2c setup: protecting");
+sR2c.Add(10, 1, "chrome", 0xF);
+int tidR2c = Environment.CurrentManagedThreadId;
+bool firedR2c = false, stoppedR2c = false;
+sR2c.AfterSnapshot = () =>
+{
+    if (firedR2c || Environment.CurrentManagedThreadId != tidR2c) return;
+    firedR2c = true;
+    stoppedR2c = eR2c.Stop();                        // pause while the callback holds its snapshot
+};
+stR2c.Raise(10, "chrome.exe");
+sR2c.AfterSnapshot = null;
+Check(firedR2c && stoppedR2c && !eR2c.IsRunning, "R4-B2c setup: stop returned true while the callback was in flight");
+Check(sR2c[10].Mask == 0xF && eR2c.PendingRestoreCount == 0, "R4-B2c: no pin after a successful Stop()");
+
+// R4-B2e: an event in flight when protection starts stopping (session not yet closed) does not pin
+var sR2e = new FakeSource();
+sR2e.Add(30, 1, "Game", ALL);
+var stR2e = new FakeStartSource();
+var eR2e = new PinningEngine(topo, bgCfg, sR2e, null, stR2e) { GameSettleDelay = TimeSpan.Zero };
+eR2e.Tick(ct); stR2e.Start(); eR2e.SetRunningForTests(true);
+sR2e.Add(10, 1, "chrome", 0xF);
+bool firedR2e = false;
+sR2e.AfterSnapshot = () => { if (firedR2e) return; firedR2e = true; eR2e.SetRunningForTests(false); };
+stR2e.Raise(10, "chrome.exe");
+sR2e.AfterSnapshot = null;
+Check(firedR2e && sR2e[10].Mask == 0xF, "R4-B2e: no event pin once Stop has begun (game still listed as current)");
+
+// R4-B3: Protect=false game keeps its process tree excluded (no open, no sweep)
+var cfgR3 = chromeCfg.Clone(); cfgR3.Games.Add("other.exe");
+cfgR3.Profiles.Add(new GameProfile { Exe = "other.exe", Protect = false }); cfgR3.Normalize();
+var sR3 = new FakeSource();
+sR3.Add(30, 1, "Game", ALL); sR3.Add(40, 1, "other", ALL); sR3.Add(41, 40, "Launcher", ALL);
+sR3.Add(42, 41, "chrome", FQ); sR3.Add(43, 41, "chrome", 0xF);
+var eR3 = Eng(topo, cfgR3, sR3, null);
+eR3.Tick(ct);                                        // session for game.exe; other.exe's tree seen
+sR3.Remove(30); sR3.Remove(41);
+eR3.Tick(ct);                                        // protected game exits, disabled-profile game still runs
+eR3.RestoreAllByName();
+Check(sR3[42].AllOpens == 0 && sR3[42].Mask == FQ && sR3[43].AllOpens == 0,
+      "R4-B3: descendants of a running Protect=false game are never opened (emergency sweep)");
+sR3.Remove(40); eR3.Tick(ct); eR3.RestoreAllByName();
+Check(sR3[42].Mask == ALL, "R4-B3: once no listed game runs, the former descendant is eligible again");
+
+// R4-B4: game handoff - the new game's profile applies before any further write
+var cfgR4 = chromeCfg.Clone(); cfgR4.Games.Add("other.exe");
+cfgR4.Profiles.Add(new GameProfile { Exe = "other.exe", RemoveApps = new() { "chrome.exe" } }); cfgR4.Normalize();
+var sR4 = new FakeSource();
+sR4.Add(30, 1, "Game", ALL);
+var eR4 = Eng(topo, cfgR4, sR4, null);
+eR4.Tick(ct);
+sR4.Remove(30); sR4.Add(31, 1, "other", ALL); sR4.Add(10, 1, "chrome", 0xF);
+eR4.Tick(ct);
+Check(sR4[10].Mask == 0xF && (eR4.CurrentGame ?? "").Contains("other", StringComparison.OrdinalIgnoreCase),
+      $"R4-B4: handoff to other.exe uses its profile (chrome untouched, current={eR4.CurrentGame})");
+// overlap keeps the existing game stable
+var sR4b = new FakeSource();
+sR4b.Add(30, 1, "Game", ALL);
+var eR4b = Eng(topo, cfgR4, sR4b, null);
+eR4b.Tick(ct); sR4b.Add(31, 1, "other", ALL); eR4b.Tick(ct);
+Check((eR4b.CurrentGame ?? "").Contains("game", StringComparison.OrdinalIgnoreCase), "R4-B4: overlapping games keep the active session");
+
+// R4-B5a: a lowered priority is not lost when its reset fails once during self-managed handover
+var sR5 = new FakeSource();
+sR5.Add(30, 1, "Game", ALL); sR5.Add(10, 1, "chrome", ALL);
+var eR5 = Eng(topo, prioCfg, sR5, null);
+eR5.Tick(ct);
+sR5[10].Mask = 0xF0; sR5[10].DenyPriority = true;
+eR5.Tick(ct);
+sR5[10].DenyPriority = false;
+sR5.Remove(30); eR5.Tick(ct);
+Check(sR5[10].Priority == System.Diagnostics.ProcessPriorityClass.Normal && sR5[10].Mask == 0xF0,
+      "R4-B5: priority put back after a failed first attempt; self-set mask kept");
+// R4-B5b: the user's latest mask is kept even without a tick between the change and the game exit
+var sR5b = new FakeSource();
+sR5b.Add(30, 1, "Game", ALL); sR5b.Add(10, 1, "chrome", 0xF);
+var eR5b = Eng(topo, chromeCfg, sR5b, null);
+eR5b.Tick(ct);
+sR5b[10].Mask = 0xF0; sR5b.Remove(30);
+eR5b.Tick(ct);
+Check(sR5b[10].Mask == 0xF0, "R4-B5: final restore does not overwrite a mask changed after pinning");
+
+// R4-B7: torn tail and invalid rows in the session history
+string histR7 = Path.Combine(tmpDir, "history-torn.jsonl");
+File.WriteAllText(histR7, "{bad");
+var logR7 = new SessionLog(histR7);
+logR7.Append(new SessionInfo("cod.exe", DateTime.Now.AddMinutes(-30), 2, TimeSpan.FromMinutes(20), 2));
+Check(logR7.Load().Count == 1, "R4-B7: a torn tail does not swallow the next valid session");
+logR7.Append(new SessionInfo("cs2.exe", DateTime.Now.AddMinutes(-5), 1, TimeSpan.FromMinutes(3), 1));
+Check(logR7.Load().Count == 2, "R4-B7: ... nor the one after it");
+File.AppendAllText(histR7, "{\"Game\":\"game.exe\"}\n{\"Game\":\"x.exe\",\"Started\":\"2026-01-01T00:00:00\",\"DurationMinutes\":-5}\n");
+var rowsR7 = logR7.Load();
+Check(rowsR7.Count == 2 && logR7.LastRejected == 3, $"R4-B7: rows without a valid date or duration are rejected and counted ({rowsR7.Count}, rejected {logR7.LastRejected})");
+Check(GameLibraryScanner.IsHelperExe("BattlEye_Launcher.exe") && GameLibraryScanner.IsHelperExe("EasyAntiCheat_Setup.exe")
+      && !GameLibraryScanner.IsHelperExe("Peacemaker.exe"), "F8: helper filter is case-insensitive and does not drop names merely containing 'eac'");
+Check(SystemAudit.OverlayItem(new[] { "Discord" }, Fakes.MkCapture(null!)).Status == AuditStatus.Info,
+      "F8: a capture without a present mode is treated as unknown (no exception)");
+Check(AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"ConfigVersion\":2}", out _)?.Games.Contains("cod.exe") == true,
+      "F3: a valid export imports");
+Check(AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"ConfigVersion\":99}", out var why3) == null && why3.Contains("newer"),
+      "F3: a newer config version is rejected");
+Check(AppConfig.ParseImport("{\"Games\":[\"  \",\"\"],\"BackgroundApps\":[\"chrome.exe\"]}", out _) == null,
+      "F3: games that normalize to nothing are rejected");
+Check(AppConfig.ParseImport("{\"Games\":null,\"BackgroundApps\":null}", out _) == null && AppConfig.ParseImport("[1,2", out _) == null,
+      "F3: null lists and broken JSON are rejected without throwing");
+Check(new SessionRecord("g", DateTime.Now, 1, 90, 1).Duration == "1h 30m" && new SessionRecord("g", DateTime.Now, 1, 59.6, 1).Duration == "1h 0m",
+      "F5: duration formatted from whole minutes (90 -> 1h 30m)");
+
+// F4: one favourable sample followed by a long stretch without utilisation data does not confirm residency
+var evF4 = new ParkingHealthEvaluator { WarmUp = TimeSpan.Zero, MinSamples = 3 };
+var t0F4 = DateTime.Now;
+evF4.StartSession(t0F4);
+evF4.Add(t0F4.AddSeconds(1), 0.0, vCacheUtilPct: 60, freqUtilPct: 5);
+for (int i = 2; i <= 110; i++) evF4.Add(t0F4.AddSeconds(i), 0.0);
+Check(!evF4.ResidencyConfirmed && evF4.Status == DriverHealthStatus.NotParking,
+      "F4: stale/insufficient residency evidence expires and never confirms steering");
+
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
 return fails;
 
@@ -913,6 +1094,8 @@ sealed class FakeSource : IProcessSource
     public bool FailSnapshot;
     /// <summary>Called with the 1-based snapshot number before each snapshot is taken.</summary>
     public Action<int>? BeforeSnapshot;
+    /// <summary>Called after the snapshot list was copied, before it is returned (stale-snapshot races).</summary>
+    public Action? AfterSnapshot;
     /// <summary>With ReplaceOnOpen: the replacement's creation time equals the snapshot time (boundary case).</summary>
     public bool ReplaceAtSameTime;
     /// <summary>With ReplaceOnOpen: the replacement's creation time is EARLIER than the listed one.</summary>
@@ -945,7 +1128,9 @@ sealed class FakeSource : IProcessSource
         SnapshotCalls++;
         BeforeSnapshot?.Invoke(SnapshotCalls);
         if (FailSnapshot) throw new System.ComponentModel.Win32Exception(5, "snapshot failed (test)");
-        return _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name, OmitCreateTime ? 0 : x.Start)).ToList();
+        var list = _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name, OmitCreateTime ? 0 : x.Start)).ToList();
+        AfterSnapshot?.Invoke();
+        return list;
     }
     public IProcessHandle? Open(int pid)
     {

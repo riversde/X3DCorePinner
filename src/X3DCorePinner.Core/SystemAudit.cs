@@ -148,8 +148,10 @@ public static class SystemAudit
     {
         if (running.Count == 0)
             return new AuditItem("Overlay / capture apps", AuditStatus.Ok, "None of the known overlays are running.");
-        bool composed = lastCapture != null
-                        && lastCapture.MainPresentMode.Contains("Composed", StringComparison.OrdinalIgnoreCase);
+        // A deserialized capture can lack the present mode: treat it as unknown, never throw.
+        string mode = lastCapture?.MainPresentMode ?? "";
+        if (lastCapture != null && string.IsNullOrWhiteSpace(mode)) lastCapture = null;
+        bool composed = lastCapture != null && mode.Contains("Composed", StringComparison.OrdinalIgnoreCase);
         string list = "Running: " + string.Join(", ", running);
         if (composed)
             return new AuditItem("Overlay / capture apps", AuditStatus.Warn,

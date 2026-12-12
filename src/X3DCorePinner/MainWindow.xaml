@@ -253,7 +253,7 @@
                             </StackPanel>
                             <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Margin="0,8,0,0" FontSize="11"
                                        Text="{DynamicResource Overrides_for_one_game_only_Lower_priority_Defau}" />
-                            <DataGrid x:Name="GridProfiles" AutoGenerateColumns="False" CanUserAddRows="False" CellEditEnding="GridProfiles_CellEditEnding">
+                            <DataGrid x:Name="GridProfiles" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="False" CellEditEnding="GridProfiles_CellEditEnding">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="{DynamicResource Game}" Binding="{Binding Exe}" Width="1.5*" IsReadOnly="True" />
                                     <DataGridCheckBoxColumn Header="{DynamicResource Protect}" Binding="{Binding Protect}" Width="*" />
