@@ -140,19 +140,19 @@ namespace X3DCorePinner
                 case EngineState.Protecting:
                     StatusTitle.Text = $"Protecting {_app.Engine.CurrentGame}";
                     StatusDetail.Text = $"Background apps are running on CPUs {freq} (frequency CCD). The V-Cache CCD (CPUs {vc}) is left to the game.";
-                    StatusPillText.Text = "Protecting";
+                    StatusPillText.Text = Ui.L("Status_Protecting");
                     StatusDot.Fill = FindBrush("OkBrush");
                     break;
                 case EngineState.Watching:
-                    StatusTitle.Text = "Watching for games";
+                    StatusTitle.Text = Ui.L("Status_Watching_Title");
                     StatusDetail.Text = $"{_app.Config.Games.Count} games in your list. Protection starts automatically when one launches and stops when it closes.";
-                    StatusPillText.Text = "Watching";
+                    StatusPillText.Text = Ui.L("Status_Watching_Pill");
                     StatusDot.Fill = FindBrush("AccentBrush");
                     break;
                 case EngineState.Paused:
-                    StatusTitle.Text = "Protection paused";
-                    StatusDetail.Text = "Background apps are not being moved. Resume to protect your games again.";
-                    StatusPillText.Text = "Paused";
+                    StatusTitle.Text = Ui.L("Status_Paused_Title");
+                    StatusDetail.Text = Ui.L("Status_Paused_Detail");
+                    StatusPillText.Text = Ui.L("Status_Paused_Pill");
                     StatusDot.Fill = FindBrush("WarnBrush");
                     break;
                 default:
@@ -492,7 +492,7 @@ namespace X3DCorePinner
         private async void BtnAudit_Click(object sender, RoutedEventArgs e)
         {
             BtnAudit.IsEnabled = false;
-            BtnAudit.Content = "Running...";
+            BtnAudit.Content = Ui.L("Btn_Running");
             try
             {
                 var topo = _app.Topology;
@@ -514,14 +514,14 @@ namespace X3DCorePinner
             finally
             {
                 BtnAudit.IsEnabled = true;
-                BtnAudit.Content = "Run audit";
+                BtnAudit.Content = Ui.L("Run_audit");
             }
         }
 
         private async void BtnTopCpu_Click(object sender, RoutedEventArgs e)
         {
             BtnTopCpu.IsEnabled = false;
-            BtnTopCpu.Content = "Sampling...";
+            BtnTopCpu.Content = Ui.L("Btn_Sampling");
             try
             {
                 GridTopCpu.ItemsSource = await ProcessCpuSampler.SampleAsync(_app.Config, TimeSpan.FromSeconds(5));
@@ -533,7 +533,7 @@ namespace X3DCorePinner
             finally
             {
                 BtnTopCpu.IsEnabled = true;
-                BtnTopCpu.Content = "Sample 5 seconds";
+                BtnTopCpu.Content = Ui.L("Sample_5_seconds");
             }
         }
 
@@ -877,8 +877,7 @@ namespace X3DCorePinner
                 if (!_closeHintShown && _app.Config.Notifications)
                 {
                     _closeHintShown = true;
-                    _app.Tray.Notify("Still running in the tray",
-                        "X3D Core Pinner keeps protecting your games. Right-click the tray icon to exit.");
+                    _app.Tray.Notify(Ui.L("Notif_Still_Running_Title"), Ui.L("Notif_Still_Running_Body"));
                 }
             }
             else
@@ -893,7 +892,7 @@ namespace X3DCorePinner
 
         private void BtnScanLibraries_Click(object sender, RoutedEventArgs e)
         {
-            ScanStatus.Text = "Scanning...";
+            ScanStatus.Text = Ui.L("Scan_Scanning");
             GridSuggestions.IsEnabled = false;
             Task.Run(() =>
             {
@@ -904,8 +903,8 @@ namespace X3DCorePinner
                     GridSuggestions.ItemsSource = found.Select(g => new SuggestionRow(g)).ToList();
                     GridSuggestions.IsEnabled = true;
                     ScanStatus.Text = found.Count == 0
-                        ? "No installed games found in Steam or Epic libraries."
-                        : $"{found.Count} game(s) found. Select and add the ones you play.";
+                        ? Ui.L("Scan_None")
+                        : Ui.L("Scan_Found", found.Count);
                 });
             });
         }
@@ -915,7 +914,7 @@ namespace X3DCorePinner
             var rows = GridSuggestions.SelectedItems.Cast<SuggestionRow>().ToList();
             if (rows.Count == 0)
             {
-                MessageBox.Show(this, "Select the games you want to add first.", AppInfo.ProductName,
+                MessageBox.Show(this, Ui.L("Msg_Scan_Select_First"), AppInfo.ProductName,
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -924,21 +923,21 @@ namespace X3DCorePinner
             var skipped = rows.Count - names.Count;
             if (names.Count == 0)
             {
-                MessageBox.Show(this, "The selected games have no detected executable. Add them manually by exe name.",
-                    AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, Ui.L("Msg_No_Exe_Detected"), AppInfo.ProductName,
+                    MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             AddGames(names);
             _app.SaveConfig();
             RefreshLists();
-            ScanStatus.Text = $"Added {names.Count} game(s)." + (skipped > 0 ? $" {skipped} had no detected exe." : "");
+            ScanStatus.Text = Ui.L("Scan_Added", names.Count) + (skipped > 0 ? $" (+{skipped})" : "");
         }
 
         private void BtnAddProfile_Click(object sender, RoutedEventArgs e)
         {
             if (LstGames.SelectedItem is not string game)
             {
-                MessageBox.Show(this, "Select a game in the Games list first.", AppInfo.ProductName,
+                MessageBox.Show(this, Ui.L("Msg_Select_Game_First"), AppInfo.ProductName,
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -1035,12 +1034,12 @@ namespace X3DCorePinner
             {
                 File.Copy(AppConfig.FilePath, dlg.FileName, overwrite: true);
                 Log.Ok($"Settings exported to {dlg.FileName}");
-                MessageBox.Show(this, "Settings exported.", AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, Ui.L("Msg_Exported"), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
                 Log.Error($"Settings export failed: {ex.Message}");
-                MessageBox.Show(this, $"Export failed: {ex.Message}", AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, Ui.L("Msg_Export_Failed", ex.Message), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -1059,15 +1058,14 @@ namespace X3DCorePinner
                     new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 if (imported == null || (imported.Games.Count == 0 && imported.BackgroundApps.Count == 0))
                 {
-                    MessageBox.Show(this, "That file does not contain X3D Core Pinner settings.", AppInfo.ProductName,
+                    MessageBox.Show(this, Ui.L("Msg_Import_Not_Settings"), AppInfo.ProductName,
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
                 AppConfig.Migrate(imported);
                 imported.Normalize();
                 var confirm = MessageBox.Show(this,
-                    $"Replace your current settings with the ones from\n{dlg.FileName}?\n\n" +
-                    $"{imported.Games.Count} game(s) and {imported.BackgroundApps.Count} background app(s) will be used.",
+                    Ui.L("Msg_Import_Confirm", dlg.FileName, imported.Games.Count, imported.BackgroundApps.Count),
                     AppInfo.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question);
                 if (confirm != MessageBoxResult.Yes) return;
                 _app.Config = imported;
@@ -1080,7 +1078,7 @@ namespace X3DCorePinner
             catch (Exception ex)
             {
                 Log.Error($"Settings import failed: {ex.Message}");
-                MessageBox.Show(this, $"Import failed: {ex.Message}", AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, Ui.L("Msg_Import_Failed", ex.Message), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 

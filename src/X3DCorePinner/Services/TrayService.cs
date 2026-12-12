@@ -26,17 +26,17 @@ namespace X3DCorePinner.Services
         public TrayService()
         {
             var menu = new Forms.ContextMenuStrip();
-            var open = new Forms.ToolStripMenuItem("Open X3D Core Pinner", null, (_, _) => OpenRequested?.Invoke())
+            var open = new Forms.ToolStripMenuItem(Ui.L("Tray_Open"), null, (_, _) => OpenRequested?.Invoke())
             {
                 Font = new Font(Forms.Control.DefaultFont, FontStyle.Bold)
             };
-            _toggle = new Forms.ToolStripMenuItem("Pause protection", null, (_, _) => ToggleRequested?.Invoke());
-            _restore = new Forms.ToolStripMenuItem("Emergency restore all apps", null, (_, _) => RestoreRequested?.Invoke());
-            var addFg = new Forms.ToolStripMenuItem("Add foreground app as a game", null, (_, _) => AddForegroundGameRequested?.Invoke())
+            _toggle = new Forms.ToolStripMenuItem(Ui.L("Pause_protection"), null, (_, _) => ToggleRequested?.Invoke());
+            _restore = new Forms.ToolStripMenuItem(Ui.L("Tray_Restore_All"), null, (_, _) => RestoreRequested?.Invoke());
+            var addFg = new Forms.ToolStripMenuItem(Ui.L("Tray_Add_Foreground"), null, (_, _) => AddForegroundGameRequested?.Invoke())
             {
-                ToolTipText = "Adds the app you are looking at to the Games list (you will be asked to confirm)."
+                ToolTipText = Ui.L("Tray_Add_Foreground_Tip")
             };
-            var exit = new Forms.ToolStripMenuItem("Exit", null, (_, _) => ExitRequested?.Invoke());
+            var exit = new Forms.ToolStripMenuItem(Ui.L("Tray_Exit"), null, (_, _) => ExitRequested?.Invoke());
 
             menu.Items.Add(open);
             menu.Items.Add(new Forms.ToolStripSeparator());
@@ -76,7 +76,7 @@ namespace X3DCorePinner.Services
         {
             // NotifyIcon.Text is limited to 127 chars (63 on older Windows).
             _icon.Text = text.Length > 63 ? text.Substring(0, 63) : text;
-            _toggle.Text = paused ? "Resume protection" : "Pause protection";
+            _toggle.Text = paused ? Ui.L("Tray_Resume") : Ui.L("Pause_protection");
             _toggle.Enabled = supported;
             _restore.Enabled = supported;
         }

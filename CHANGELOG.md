@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0 - 2026-12-12
+Event-driven pinning, session history, per-game profiles and a Spanish UI.
+
+- **New: apps are pinned the moment they start.** A WMI process-start subscription (Win32_ProcessStartTrace) watches for new processes; when one of your Background apps starts during a game session it is moved to the frequency CCD immediately, without waiting for the next poll. The polling tick stays as a backstop, so a missed event only delays a pin by one interval - it never causes a wrong write. All v1.2 safety rules (game-tree exclusion, identity binding, protected names) apply to event pins exactly as they do to polled pins.
+- **New: session history.** Every finished game session (game, start time, duration, apps pinned, apps restored) is saved to an append-only JSON-lines file in your data folder, with configurable retention. The new *History* tab lists sessions and links each one to the frame capture taken during it. Corrupt lines are skipped and counted, never crash the app.
+- **New: per-game profiles.** Each game can override the global settings: protect / don't protect, lower priority on / off / follow global, plus per-game "also move" and "never move" app lists. Managed from the Games tab; profiles are additive over the global list and migrate automatically from v1.2 config (ConfigVersion 2).
+- **New: installed-games scan (read-only).** Scans the Steam (`libraryfolders.vdf` + app manifests) and Epic (`.item` manifests) metadata already on disk and lists the games it finds. Nothing is launched or changed; you pick what gets added. A tray action *Add foreground app as a game* does the same for the window you are looking at, with confirmation.
+- **New: system audit improvements.** The audit now reports the AMD chipset / V-Cache driver version (from the chipset software install and `amd3dvcache.sys`), Xbox Game Bar status, VBS / Memory Integrity and the exact Windows build. The overlay row is only a warning when a recent frame capture shows the game running through DWM composition (overlays force composition then); otherwise it is informational.
+- **New: opt-in update check.** Off by default. When enabled, one HTTPS GET to the GitHub releases API at startup tells you (notification + log) if a newer version exists. No data is sent, nothing is downloaded or installed automatically. See SECURITY.md.
+- **New: Spanish UI.** The whole interface follows the Windows display language (Spanish when Windows is Spanish) and can be forced to English or Spanish in the config (`UiLanguage`: auto / en / es). Strings live in resource dictionaries; English is the fallback layer.
+- **New: Ctrl+Alt+P** pauses / resumes protection from anywhere (can be disabled in settings). Settings can be exported and imported from the About tab (with confirmation on import).
+- **New: light build.** Every release now also publishes a framework-dependent single-file ZIP (about 1-2 MB) for PCs that have the free .NET 8 Desktop Runtime; the self-contained build remains the default.
+- **Fixed: "V-Cache driver not parking" false positive.** When your own pinned background apps keep the frequency CCD busy, the driver legitimately does not park it - that is the feature working. The check now compares frequency-CCD residency with the game's V-Cache residency and only warns when the game is not on the V-Cache CCD; the verdict note explains which way it decided.
+- **Fixed:** `Publish-ToGitHub.ps1 -Private` now actually applies the private visibility to an already-existing repository (and never flips a private repo to public).
+- Self-tests: 210 checks (event-driven pinning incl. throttling and backstop, session log retention and corrupt-line handling, per-game profile resolution, library scanner, audit rows, update-check version comparison, residency-aware driver verdict).
+
 ## 1.2.0 - 2026-12-12
 Reliability, lower overhead and measurable results.
 

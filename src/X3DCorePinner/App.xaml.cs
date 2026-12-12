@@ -101,6 +101,7 @@ namespace X3DCorePinner
             Log.Info($"{AppInfo.ProductName} {AppInfo.Version} starting{(AppInfo.IsPortable ? " (portable mode)" : "")}.");
             Config = AppConfig.Load();
             Log.Prune(Config.LogRetentionDays);
+            ApplyUiLanguage();
 
             Topology = CpuTopology.Detect();
             if (Topology.DetectionError != null) Log.Error($"CPU topology detection failed: {Topology.DetectionError}");
@@ -150,8 +151,8 @@ namespace X3DCorePinner
                     timer.Tick += (_, _) =>
                     {
                         timer.Stop();
-                        Tray.Notify("Restored after an unexpected exit",
-                            $"{recovered} background app(s) left on the frequency CCD by the previous run were set back to their original cores.");
+                        Tray.Notify(Ui.L("Restored_after_an_unexpected_exit"),
+                            Ui.L("Notif_Restored_Body", recovered));
                     };
                     timer.Start();
                 }
@@ -178,7 +179,8 @@ namespace X3DCorePinner
             if (startInTray)
             {
                 if (Config.Notifications && Engine.State != EngineState.Unsupported)
-                    Tray.Notify("Protection active", $"Watching {Config.Games.Count} games. Background apps move to CPUs {Topology.FrequencyCcd?.CpuRange} while you play.");
+                    Tray.Notify(Ui.L("Notif_Protection_Active"),
+                        Ui.L("Notif_Protection_Active_Body", Config.Games.Count, Topology.FrequencyCcd?.CpuRange));
             }
             else
             {
@@ -194,18 +196,18 @@ namespace X3DCorePinner
         {
             if (!ForegroundApp.TryGetProcessName(out string proc))
             {
-                Tray.Notify(AppInfo.ProductName, "Could not read the foreground app. Click the window you want to add, then try again.");
+                Tray.Notify(AppInfo.ProductName, Ui.L("Msg_FG_No_Foreground"));
                 return;
             }
             string exe = proc.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? proc : proc + ".exe";
             exe = exe.ToLowerInvariant();
             var answer = MessageBox.Show(
-                $"Add {exe} as a game?\n\nWhile it runs, your background apps move to the frequency CCD.",
+                Ui.L("Msg_FG_Add_Confirm", exe),
                 AppInfo.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (answer != MessageBoxResult.Yes) return;
             if (Config.Games.Contains(exe, StringComparer.OrdinalIgnoreCase))
             {
-                Tray.Notify(AppInfo.ProductName, $"{exe} is already in your games list.");
+                Tray.Notify(AppInfo.ProductName, Ui.L("Msg_FG_Already", exe));
                 return;
             }
             Config.Games.Add(exe);
@@ -213,8 +215,46 @@ namespace X3DCorePinner
             Config.Normalize();
             SaveConfig();
             Log.Ok($"Added {exe} as a game from the foreground app.");
-            Tray.Notify(AppInfo.ProductName, $"{exe} added as a game.");
+            Tray.Notify(AppInfo.ProductName, Ui.L("Msg_FG_Added", exe));
             _window?.RefreshAll();
+        }
+
+        /// <summary>
+        /// #16: pick the UI language. Config.UiLanguage: "auto" (default) follows the Windows
+        /// display language (Spanish when it is es-*), "en" / "es" force it. English strings are
+        /// the fallback layer, so a missing Spanish key still shows readable English.
+        /// </summary>
+        private void ApplyUiLanguage()
+        {
+            try
+            {
+                string lang = (Config.UiLanguage ?? "auto").Trim().ToLowerInvariant();
+                if (lang is not ("en" or "es"))
+                {
+                    var culture = System.Globalization.CultureInfo.CurrentUICulture;
+                    lang = culture.TwoLetterISOLanguageName == "es" ? "es" : "en";
+                }
+                Log.Info($"UI language: {lang} (config: {Config.UiLanguage ?? "auto"}, Windows: {System.Globalization.CultureInfo.CurrentUICulture.Name}).");
+
+                var dict = new ResourceDictionary
+                {
+                    Source = new Uri("/X3DCorePinner;component/Resources/Strings.en.xaml", UriKind.Relative)
+                };
+                if (lang == "es")
+                {
+                    var es = new ResourceDictionary
+                    {
+                        Source = new Uri("/X3DCorePinner;component/Resources/Strings.es.xaml", UriKind.Relative)
+                    };
+                    foreach (var key in es.Keys.Cast<object>().ToList())
+                        if (es[key] is string value) dict[key] = value;
+                }
+                Resources.MergedDictionaries.Add(dict);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"UI language setup failed, keeping English: {ex.Message}");
+            }
         }
 
         /// <summary>#17: one HTTPS GET to the GitHub releases API; tray notification when a newer release exists.</summary>
@@ -228,7 +268,7 @@ namespace X3DCorePinner
                 {
                     Log.Ok(info.Message);
                     if (Config.Notifications)
-                        Tray.Notify("Update available", info.Message);
+                        Tray.Notify(Ui.L("Notif_Update_Available"), info.Message);
                 }
                 else
                 {
@@ -403,8 +443,8 @@ namespace X3DCorePinner
             _healthNotified = false;
             DriverHealth.Start();
             if (Config.Notifications)
-                Tray.Notify("Game cores protected",
-                    $"{s.Game} detected. {s.ProcessesPinned} background processes moved to CPUs {Topology.FrequencyCcd?.CpuRange}.");
+                Tray.Notify(Ui.L("Notif_Game_Protected"),
+                    Ui.L("Notif_Game_Protected_Body", s.Game, s.ProcessesPinned, Topology.FrequencyCcd?.CpuRange));
             _window?.RefreshAll();
         }
 
@@ -415,8 +455,8 @@ namespace X3DCorePinner
             try { SessionHistory.Append(s, Config.SessionRetentionDays); }
             catch (Exception ex) { Log.Warn($"Session history append failed: {ex.Message}"); }
             if (Config.Notifications)
-                Tray.Notify("Game session ended",
-                    $"{s.Game} closed after {Math.Round(s.Duration.TotalMinutes)} min. {s.ProcessesRestored} processes restored to all cores.");
+                Tray.Notify(Ui.L("Notif_Session_Ended"),
+                    Ui.L("Notif_Session_Ended_Body", s.Game, Math.Round(s.Duration.TotalMinutes), s.ProcessesRestored));
             _window?.RefreshAll();
         }
 
@@ -427,8 +467,7 @@ namespace X3DCorePinner
             if (current && st == DriverHealthStatus.NotParking && !_healthNotified && Config.Notifications)
             {
                 _healthNotified = true; // once per session - parking can flap while alt-tabbing
-                Tray.Notify("V-Cache driver check",
-                    "The frequency CCD is not being parked while you play, so the game may not be on the V-Cache CCD. Open X3D Core Pinner for details.");
+                Tray.Notify(Ui.L("Notif_Driver_Check"), Ui.L("Notif_Driver_Check_Body"));
             }
             _window?.RefreshAll();
         }
