@@ -247,7 +247,10 @@ if (OperatingSystem.IsWindows())
     ulong m = self!.GetAffinity();
     Check(m != 0, $"GetProcessAffinityMask: 0x{m:X}");
     try { self.SetAffinity(m); Check(true, "SetProcessAffinityMask (same mask)"); } catch (Exception ex) { Check(false, "SetProcessAffinityMask: " + ex.Message); }
-    Check(self.GetPriority() == System.Diagnostics.ProcessPriorityClass.Normal, "GetPriorityClass");
+    // Compare with .NET's own reading - CI runners may not run tests at Normal priority.
+    var expectedPrio = System.Diagnostics.Process.GetCurrentProcess().PriorityClass;
+    var gotPrio = self.GetPriority();
+    Check(gotPrio == expectedPrio, $"GetPriorityClass: {gotPrio} (Process.PriorityClass says {expectedPrio})");
     var snapSelf = new ProcessSnapshot(WindowsProcessSource.Instance.Snapshot());
     Check(snapSelf.ByPid(Environment.ProcessId)?.Name.Equals("CoreCheck", StringComparison.OrdinalIgnoreCase) == true,
           $"snapshot name without .exe: {snapSelf.ByPid(Environment.ProcessId)?.Name}");
