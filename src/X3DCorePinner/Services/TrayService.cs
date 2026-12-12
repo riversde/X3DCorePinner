@@ -19,6 +19,8 @@ namespace X3DCorePinner.Services
         public event Action? OpenRequested;
         public event Action? ToggleRequested;
         public event Action? RestoreRequested;
+        /// <summary>#11: "Add the current foreground app as a game".</summary>
+        public event Action? AddForegroundGameRequested;
         public event Action? ExitRequested;
 
         public TrayService()
@@ -30,12 +32,17 @@ namespace X3DCorePinner.Services
             };
             _toggle = new Forms.ToolStripMenuItem("Pause protection", null, (_, _) => ToggleRequested?.Invoke());
             _restore = new Forms.ToolStripMenuItem("Emergency restore all apps", null, (_, _) => RestoreRequested?.Invoke());
+            var addFg = new Forms.ToolStripMenuItem("Add foreground app as a game", null, (_, _) => AddForegroundGameRequested?.Invoke())
+            {
+                ToolTipText = "Adds the app you are looking at to the Games list (you will be asked to confirm)."
+            };
             var exit = new Forms.ToolStripMenuItem("Exit", null, (_, _) => ExitRequested?.Invoke());
 
             menu.Items.Add(open);
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add(_toggle);
             menu.Items.Add(_restore);
+            menu.Items.Add(addFg);
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add(exit);
 

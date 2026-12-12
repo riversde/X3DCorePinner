@@ -159,6 +159,9 @@
                                     <CheckBox x:Name="ChkNotify" Style="{StaticResource Switch}" Content="Show notifications" Click="Settings_Click" />
                                     <CheckBox x:Name="ChkLowerPrio" Style="{StaticResource Switch}" Content="Also lower pinned apps to Below Normal priority" Click="Settings_Click" />
                                     <CheckBox x:Name="ChkCloseToTray" Style="{StaticResource Switch}" Content="Closing the window keeps it running in the tray" Click="Settings_Click" />
+                                    <CheckBox x:Name="ChkUpdates" Style="{StaticResource Switch}" Content="Check for updates at startup (notify only, one HTTPS call to GitHub)" Click="Settings_Click"
+                                              ToolTip="Off by default. When on, X3D Core Pinner asks the GitHub releases API once at startup whether a newer version exists. No data is sent and nothing is downloaded." />
+                                    <CheckBox x:Name="ChkHotkey" Style="{StaticResource Switch}" Content="Ctrl+Alt+P pauses / resumes protection" Click="Settings_Click" />
                                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                         <TextBlock Text="Check for new processes every" VerticalAlignment="Center" />
                                         <TextBox x:Name="TxtInterval" Width="48" Margin="8,0" TextAlignment="Center" LostFocus="TxtInterval_LostFocus" />
@@ -174,6 +177,10 @@
             <!-- ==================================================== GAMES -->
             <TabItem Header="Games" Style="{StaticResource NavItem}">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="240" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="18" />
@@ -212,6 +219,57 @@
                                 <Button Style="{StaticResource PrimaryButton}" Content="Add as game" Click="BtnAddRunningGame_Click" />
                             </StackPanel>
                             <ListBox x:Name="LstRunningGames" SelectionMode="Extended" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- #11: games found in launcher libraries (suggestions only - you confirm) -->
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource H2}" Text="Installed games (Steam / Epic)" Margin="0,0,16,0" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource PrimaryButton}" Content="Scan libraries" Click="BtnScanLibraries_Click" />
+                                <Button Content="Add selected as games" Margin="8,0,0,0" Click="BtnAddSuggested_Click" />
+                                <TextBlock x:Name="ScanStatus" Style="{StaticResource Sub}" Margin="12,0,0,0" VerticalAlignment="Center" Text="" />
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Margin="0,8,0,0" FontSize="11"
+                                       Text="Read-only scan of the launchers' own metadata. Nothing is launched or changed; you decide what gets added." />
+                            <DataGrid x:Name="GridSuggestions" AutoGenerateColumns="False" CanUserAddRows="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Game" Binding="{Binding DisplayName}" Width="2*" />
+                                    <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="*" />
+                                    <DataGridTextColumn Header="Suggested exe" Binding="{Binding ExeText}" Width="2*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- #10: per-game profiles -->
+                    <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource Card}" Margin="0">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource H2}" Text="Game profiles" Margin="0,0,16,0" VerticalAlignment="Center" />
+                                <Button Content="Add profile for selected game" Click="BtnAddProfile_Click" />
+                                <Button Content="Remove profile" Margin="8,0,0,0" Click="BtnRemoveProfile_Click" />
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Margin="0,8,0,0" FontSize="11"
+                                       Text="Overrides for one game only. 'Lower priority': Default follows the global setting. Lists are comma-separated exe names." />
+                            <DataGrid x:Name="GridProfiles" AutoGenerateColumns="False" CanUserAddRows="False" CellEditEnding="GridProfiles_CellEditEnding">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Game" Binding="{Binding Exe}" Width="1.5*" IsReadOnly="True" />
+                                    <DataGridCheckBoxColumn Header="Protect" Binding="{Binding Protect}" Width="*" />
+                                    <DataGridComboBoxColumn Header="Lower priority" SelectedValueBinding="{Binding LowerPriorityText}" Width="*">
+                                        <DataGridComboBoxColumn.ItemsSource>
+                                            <x:Array Type="sys:String" xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+                                                <sys:String>Default</sys:String>
+                                                <sys:String>On</sys:String>
+                                                <sys:String>Off</sys:String>
+                                            </x:Array>
+                                        </DataGridComboBoxColumn.ItemsSource>
+                                    </DataGridComboBoxColumn>
+                                    <DataGridTextColumn Header="Add apps" Binding="{Binding AddAppsText}" Width="1.5*" />
+                                    <DataGridTextColumn Header="Remove apps" Binding="{Binding RemoveAppsText}" Width="1.5*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
                         </DockPanel>
                     </Border>
                 </Grid>
@@ -472,6 +530,31 @@
                 </ScrollViewer>
             </TabItem>
 
+            <!-- ==================================================== HISTORY (#9) -->
+            <TabItem Header="History" Style="{StaticResource NavItem}">
+                <Border Style="{StaticResource Card}" Margin="0">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                            <TextBlock Style="{StaticResource H2}" Text="Session history" Margin="0,0,16,0" VerticalAlignment="Center" />
+                            <Button Content="Refresh" Click="BtnRefreshHistory_Click" />
+                            <Button Content="Open reports folder" Margin="8,0,0,0" Click="BtnOpenReports_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="HistoryEmpty" DockPanel.Dock="Top" Style="{StaticResource Sub}"
+                                   Text="No game sessions recorded yet. Every finished session is saved here (data folder, with retention)." Margin="0,0,0,8" />
+                        <DataGrid x:Name="GridHistory" AutoGenerateColumns="False" CanUserAddRows="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Game" Binding="{Binding Game}" Width="2*" />
+                                <DataGridTextColumn Header="Started" Binding="{Binding StartedText}" Width="*" />
+                                <DataGridTextColumn Header="Duration" Binding="{Binding Duration}" Width="*" />
+                                <DataGridTextColumn Header="Apps pinned" Binding="{Binding ProcessesPinned}" Width="*" />
+                                <DataGridTextColumn Header="Restored" Binding="{Binding ProcessesRestored}" Width="*" />
+                                <DataGridTextColumn Header="Frame capture during session" Binding="{Binding CaptureText}" Width="2*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Border>
+            </TabItem>
+
             <!-- ==================================================== LOGS -->
             <TabItem Header="Logs" Style="{StaticResource NavItem}">
                 <Border Style="{StaticResource Card}" Margin="0">
@@ -510,6 +593,13 @@
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,14,0,0"
                                            Text="Frame analysis uses Intel PresentMon (MIT License, github.com/GameTechDev/PresentMon), downloaded on demand and not bundled." />
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Made by PR FRAG. Not affiliated with AMD, Intel, NVIDIA or any game publisher." />
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <TextBlock Style="{StaticResource H2}" Text="Settings" Margin="0,0,16,0" VerticalAlignment="Center" />
+                                    <Button Content="Export settings..." Click="BtnExportConfig_Click"
+                                            ToolTip="Saves a copy of config.json (games, background apps, profiles, settings) to a file you choose." />
+                                    <Button Content="Import settings..." Margin="8,0,0,0" Click="BtnImportConfig_Click"
+                                            ToolTip="Replaces your current settings with a previously exported file. You will be asked to confirm." />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>

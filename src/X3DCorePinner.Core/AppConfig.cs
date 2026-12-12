@@ -49,6 +49,16 @@ public sealed class AppConfig
     /// <summary>#10: per-game overrides, keyed by normalized game exe name.</summary>
     public List<GameProfile> Profiles { get; set; } = new();
 
+    /// <summary>#17: opt-in update check at startup (notify only; one HTTPS call to the GitHub
+    /// releases API, nothing is sent). Off by default - documented in SECURITY.md.</summary>
+    public bool CheckForUpdates { get; set; } = false;
+
+    /// <summary>#18: global hotkey (Ctrl+Alt+P) pauses / resumes protection. On by default.</summary>
+    public bool GlobalHotkey { get; set; } = true;
+
+    /// <summary>#16: UI language. "auto" follows Windows; "en" / "es" force it.</summary>
+    public string UiLanguage { get; set; } = "auto";
+
     public int ConfigVersion { get; set; } = 2;
 
     [JsonIgnore]
@@ -96,7 +106,7 @@ public sealed class AppConfig
     /// #10: migration from ConfigVersion 1 (no profiles) to 2. Version 1 files simply gain an
     /// empty profile list; nothing is lost and no user data is inferred.
     /// </summary>
-    internal static AppConfig Migrate(AppConfig cfg)
+    public static AppConfig Migrate(AppConfig cfg)
     {
         if (cfg.ConfigVersion < 2)
         {

@@ -71,6 +71,8 @@ namespace X3DCorePinner
 
             LoadSettingsToUi();
             RefreshLists();
+            RefreshProfiles();
+            RefreshHistory();
             RefreshAll();
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -267,6 +269,8 @@ namespace X3DCorePinner
                 ChkNotify.IsChecked = _app.Config.Notifications;
                 ChkLowerPrio.IsChecked = _app.Config.LowerPriority;
                 ChkCloseToTray.IsChecked = _app.Config.CloseToTray;
+                ChkUpdates.IsChecked = _app.Config.CheckForUpdates;
+                ChkHotkey.IsChecked = _app.Config.GlobalHotkey;
                 TxtInterval.Text = _app.Config.IntervalSeconds.ToString();
                 bool installed = false;
                 try { installed = StartupTask.IsInstalled(); } catch { }
@@ -284,6 +288,13 @@ namespace X3DCorePinner
             _app.Config.Notifications = ChkNotify.IsChecked == true;
             _app.Config.LowerPriority = ChkLowerPrio.IsChecked == true;
             _app.Config.CloseToTray = ChkCloseToTray.IsChecked == true;
+            _app.Config.CheckForUpdates = ChkUpdates.IsChecked == true;
+            bool hotkey = ChkHotkey.IsChecked == true;
+            if (hotkey != _app.Config.GlobalHotkey)
+            {
+                _app.Config.GlobalHotkey = hotkey;
+                _app.ApplyHotkey(hotkey);
+            }
             _app.SaveConfig();
         }
 
@@ -467,11 +478,13 @@ namespace X3DCorePinner
             // SelectionChanged bubbles up from inner ListBoxes/DataGrids - only react to the nav itself.
             if (!IsLoaded || !ReferenceEquals(e.OriginalSource, Nav)) return;
             if (Nav.SelectedIndex is 1 or 2 && LstRunningGames.Items.Count == 0) RefreshRunning();
+            if (Nav.SelectedIndex == 1) RefreshProfiles();          // #10
             if (Nav.SelectedIndex == 4)
             {
                 if (string.IsNullOrWhiteSpace(TxtFaGame.Text)) DetectGameForCapture();
                 RefreshFaHistory();
             }
+            if (Nav.SelectedIndex == 5) RefreshHistory();           // #9 (History tab)
         }
 
         // =================================================================== diagnostics
@@ -873,6 +886,262 @@ namespace X3DCorePinner
                 Dispatcher.InvokeAsync(_app.ExitApp);
             }
         }
+
+        // =================================================================== v1.3 features
+
+        private IReadOnlyList<GameSuggestion> _suggestions = Array.Empty<GameSuggestion>();
+
+        private void BtnScanLibraries_Click(object sender, RoutedEventArgs e)
+        {
+            ScanStatus.Text = "Scanning...";
+            GridSuggestions.IsEnabled = false;
+            Task.Run(() =>
+            {
+                var found = GameLibraryScanner.Scan();
+                Dispatcher.InvokeAsync(() =>
+                {
+                    _suggestions = found;
+                    GridSuggestions.ItemsSource = found.Select(g => new SuggestionRow(g)).ToList();
+                    GridSuggestions.IsEnabled = true;
+                    ScanStatus.Text = found.Count == 0
+                        ? "No installed games found in Steam or Epic libraries."
+                        : $"{found.Count} game(s) found. Select and add the ones you play.";
+                });
+            });
+        }
+
+        private void BtnAddSuggested_Click(object sender, RoutedEventArgs e)
+        {
+            var rows = GridSuggestions.SelectedItems.Cast<SuggestionRow>().ToList();
+            if (rows.Count == 0)
+            {
+                MessageBox.Show(this, "Select the games you want to add first.", AppInfo.ProductName,
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var names = rows.Where(r => !string.IsNullOrWhiteSpace(r.Suggestion.BestExe))
+                            .Select(r => r.Suggestion.BestExe).ToList();
+            var skipped = rows.Count - names.Count;
+            if (names.Count == 0)
+            {
+                MessageBox.Show(this, "The selected games have no detected executable. Add them manually by exe name.",
+                    AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            AddGames(names);
+            _app.SaveConfig();
+            RefreshLists();
+            ScanStatus.Text = $"Added {names.Count} game(s)." + (skipped > 0 ? $" {skipped} had no detected exe." : "");
+        }
+
+        private void BtnAddProfile_Click(object sender, RoutedEventArgs e)
+        {
+            if (LstGames.SelectedItem is not string game)
+            {
+                MessageBox.Show(this, "Select a game in the Games list first.", AppInfo.ProductName,
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var cfg = _app.Config;
+            string exe = AppConfig.NormalizeExe(game);
+            if (cfg.ProfileFor(exe) == null)
+                cfg.Profiles.Add(new GameProfile { Exe = exe });
+            cfg.Normalize();
+            _app.SaveConfig();
+            RefreshProfiles();
+        }
+
+        private void BtnRemoveProfile_Click(object sender, RoutedEventArgs e)
+        {
+            if (GridProfiles.SelectedItem is not ProfileRow row) return;
+            _app.Config.Profiles.RemoveAll(pr => string.Equals(pr.Exe, row.Exe, StringComparison.OrdinalIgnoreCase));
+            _app.SaveConfig();
+            RefreshProfiles();
+        }
+
+        private void GridProfiles_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
+        {
+            if (e.EditAction != DataGridEditAction.Commit) return;
+            if (e.Row.Item is not ProfileRow row) return;
+            // Read the edited values from the row after the binding pushes them.
+            Dispatcher.BeginInvoke(() =>
+            {
+                var cfg = _app.Config;
+                var prof = cfg.ProfileFor(row.Exe) ?? new GameProfile { Exe = row.Exe };
+                prof.Protect = row.Protect;
+                prof.LowerPriority = row.LowerPriorityText switch
+                {
+                    "On" => true,
+                    "Off" => false,
+                    _ => null
+                };
+                prof.AddApps = SplitList(row.AddAppsText);
+                prof.RemoveApps = SplitList(row.RemoveAppsText);
+                if (cfg.ProfileFor(prof.Exe) == null) cfg.Profiles.Add(prof);
+                cfg.Normalize();
+                _app.SaveConfig();
+                RefreshProfiles();
+            }, DispatcherPriority.Background);
+        }
+
+        private static List<string> SplitList(string text) =>
+            (text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(AppConfig.NormalizeExe).Where(n => n.Length > 4).ToList();
+
+        private void RefreshProfiles()
+        {
+            var rows = _app.Config.Profiles
+                .Select(pr => new ProfileRow(pr))
+                .OrderBy(r => r.Exe, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            GridProfiles.ItemsSource = rows;
+        }
+
+        private void BtnRefreshHistory_Click(object sender, RoutedEventArgs e) => RefreshHistory();
+
+        private void RefreshHistory()
+        {
+            var sessions = _app.SessionHistory.Load(200);
+            var captures = FrameResults.LoadRecent(AppInfo.ReportsDir, 100);
+            var rows = sessions.Select(s =>
+            {
+                string capture = "";
+                if (captures.Count > 0)
+                {
+                    // A capture taken during (or right around) the session belongs to it.
+                    var match = captures.FirstOrDefault(c =>
+                        string.Equals(ProcessNames.StripExe(c.Game), ProcessNames.StripExe(s.Game), StringComparison.OrdinalIgnoreCase) &&
+                        c.CapturedAt >= s.Started.AddMinutes(-2) &&
+                        c.CapturedAt <= s.Started.AddMinutes(Math.Max(s.DurationMinutes, 1) + 2));
+                    if (match != null) capture = $"{match.Label} ({match.CapturedAt:HH:mm}, {match.AvgFps:0} fps)";
+                }
+                return new HistoryRow(s, capture);
+            }).ToList();
+            GridHistory.ItemsSource = rows;
+            HistoryEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void BtnExportConfig_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Export settings",
+                FileName = "X3DCorePinner-settings.json",
+                Filter = "JSON (*.json)|*.json|All files (*.*)|*.*",
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                File.Copy(AppConfig.FilePath, dlg.FileName, overwrite: true);
+                Log.Ok($"Settings exported to {dlg.FileName}");
+                MessageBox.Show(this, "Settings exported.", AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Settings export failed: {ex.Message}");
+                MessageBox.Show(this, $"Export failed: {ex.Message}", AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnImportConfig_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Import settings",
+                Filter = "JSON (*.json)|*.json|All files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                var imported = System.Text.Json.JsonSerializer.Deserialize<AppConfig>(
+                    File.ReadAllText(dlg.FileName),
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (imported == null || (imported.Games.Count == 0 && imported.BackgroundApps.Count == 0))
+                {
+                    MessageBox.Show(this, "That file does not contain X3D Core Pinner settings.", AppInfo.ProductName,
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                AppConfig.Migrate(imported);
+                imported.Normalize();
+                var confirm = MessageBox.Show(this,
+                    $"Replace your current settings with the ones from\n{dlg.FileName}?\n\n" +
+                    $"{imported.Games.Count} game(s) and {imported.BackgroundApps.Count} background app(s) will be used.",
+                    AppInfo.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (confirm != MessageBoxResult.Yes) return;
+                _app.Config = imported;
+                _app.SaveConfig();
+                LoadSettingsToUi();
+                RefreshLists();
+                RefreshProfiles();
+                Log.Ok($"Settings imported from {dlg.FileName}");
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Settings import failed: {ex.Message}");
+                MessageBox.Show(this, $"Import failed: {ex.Message}", AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+    }
+
+    // ======================================================================= v1.3 view rows
+
+    public sealed class SuggestionRow
+    {
+        public SuggestionRow(GameSuggestion g)
+        {
+            Suggestion = g;
+            DisplayName = g.DisplayName;
+            Source = g.Source;
+            ExeText = g.ExeNames.Count == 0 ? "(none detected)" : string.Join(", ", g.ExeNames);
+        }
+        public GameSuggestion Suggestion { get; }
+        public string DisplayName { get; }
+        public string Source { get; }
+        public string ExeText { get; }
+    }
+
+    public sealed class ProfileRow
+    {
+        public ProfileRow(GameProfile pr)
+        {
+            Exe = pr.Exe;
+            _protect = pr.Protect;
+            _lowerPriorityText = pr.LowerPriority switch { true => "On", false => "Off", _ => "Default" };
+            _addAppsText = string.Join(", ", pr.AddApps);
+            _removeAppsText = string.Join(", ", pr.RemoveApps);
+        }
+        private bool _protect;
+        private string _lowerPriorityText;
+        private string _addAppsText;
+        private string _removeAppsText;
+
+        public string Exe { get; }
+        public bool Protect { get => _protect; set => _protect = value; }
+        public string LowerPriorityText { get => _lowerPriorityText; set => _lowerPriorityText = value; }
+        public string AddAppsText { get => _addAppsText; set => _addAppsText = value; }
+        public string RemoveAppsText { get => _removeAppsText; set => _removeAppsText = value; }
+    }
+
+    public sealed class HistoryRow
+    {
+        public HistoryRow(SessionRecord s, string capture)
+        {
+            Game = s.Game;
+            StartedText = s.Started.ToString("yyyy-MM-dd HH:mm");
+            Duration = s.Duration;
+            ProcessesPinned = s.ProcessesPinned;
+            ProcessesRestored = s.ProcessesRestored;
+            CaptureText = capture;
+        }
+        public string Game { get; }
+        public string StartedText { get; }
+        public string Duration { get; }
+        public int ProcessesPinned { get; }
+        public int ProcessesRestored { get; }
+        public string CaptureText { get; }
     }
 
     // ======================================================================= view rows

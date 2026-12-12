@@ -1,8 +1,11 @@
 // X3D Core Pinner - Copyright (c) 2026 PR FRAG - MIT License
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using X3DCorePinner.Core;
 using X3DCorePinner.Services;
@@ -29,10 +32,24 @@ namespace X3DCorePinner
 
         public static App Instance => (App)Current;
 
-        public AppConfig Config { get; private set; } = AppConfig.CreateDefault();
+        public AppConfig Config { get; set; } = AppConfig.CreateDefault();
         public CpuTopology Topology { get; private set; } = new CpuTopology();
         public PinningEngine Engine { get; private set; } = null!;
         public DriverHealthWatcher DriverHealth { get; private set; } = null!;
+
+        /// <summary>#9: persisted game-session history (JSON lines with retention).</summary>
+        public SessionLog SessionHistory { get; private set; } = null!;
+
+        // #18: global hotkey (Ctrl+Alt+P) on a hidden message-only window, so it works in tray mode too.
+        private HwndSource? _hotkeySource;
+        private const int HotkeyId = 0xB001;
+        private const uint MOD_CONTROL = 0x0002, MOD_ALT = 0x0001;
+        private const int VK_P = 0x50;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+        [DllImport("user32.dll")]
+        private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
         /// <summary>Set while an operation needs exclusive control of protection (Frame analysis A/B run).</summary>
         public string? ExclusiveOperation { get; set; }
@@ -89,8 +106,14 @@ namespace X3DCorePinner
             if (Topology.DetectionError != null) Log.Error($"CPU topology detection failed: {Topology.DetectionError}");
             Log.Info(Topology.Summary);
 
+            // #9: session history lives next to the logs; retention from the config.
+            SessionHistory = new SessionLog(System.IO.Path.Combine(AppInfo.LocalDir, "history.jsonl"));
+
             // The pin journal (admin-only %ProgramData%) lets a later start undo pins left by a crash.
-            Engine = new PinningEngine(Topology, Config.Clone(), journal: PinJournal.CreateDefault());
+            // #8: WMI process-start notifications pin listed apps the moment they start; the
+            // polling tick stays the backstop. Null-safe: the watcher logs and stays silent on failure.
+            Engine = new PinningEngine(Topology, Config.Clone(), journal: PinJournal.CreateDefault(),
+                startSource: new WmiProcessStartSource());
             Engine.SessionStarted += s => Dispatcher.InvokeAsync(() => OnSessionStarted(s));
             Engine.SessionEnded += s => Dispatcher.InvokeAsync(() => OnSessionEnded(s));
             Engine.StateChanged += st => Dispatcher.InvokeAsync(() => OnEngineStateChanged(st));
@@ -104,6 +127,7 @@ namespace X3DCorePinner
             Tray.OpenRequested += ShowMainWindow;
             Tray.ToggleRequested += ToggleProtection;
             Tray.RestoreRequested += () => EmergencyRestore();
+            Tray.AddForegroundGameRequested += AddForegroundGameAsGame;
             Tray.ExitRequested += ExitApp;
 
             // ---- ownership: wait for a running --restore-all / --cleanup to finish first
@@ -144,6 +168,12 @@ namespace X3DCorePinner
             if (Config.EngineEnabled && _ownership != null) Engine.Start();
             OnEngineStateChanged(Engine.State);
 
+            // #18: global hotkey to pause / resume protection.
+            ApplyHotkey(Config.GlobalHotkey);
+
+            // #17: opt-in update check - notify only, never downloads. Off by default.
+            if (Config.CheckForUpdates) _ = CheckForUpdatesAsync();
+
             bool startInTray = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
             if (startInTray)
             {
@@ -154,6 +184,107 @@ namespace X3DCorePinner
             {
                 ShowMainWindow();
             }
+        }
+
+        /// <summary>
+        /// #11: tray action "Add the current foreground app as a game". Confirms with the user
+        /// before anything is added - no automatic list changes.
+        /// </summary>
+        private void AddForegroundGameAsGame()
+        {
+            if (!ForegroundApp.TryGetProcessName(out string proc))
+            {
+                Tray.Notify(AppInfo.ProductName, "Could not read the foreground app. Click the window you want to add, then try again.");
+                return;
+            }
+            string exe = proc.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? proc : proc + ".exe";
+            exe = exe.ToLowerInvariant();
+            var answer = MessageBox.Show(
+                $"Add {exe} as a game?\n\nWhile it runs, your background apps move to the frequency CCD.",
+                AppInfo.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+            if (Config.Games.Contains(exe, StringComparer.OrdinalIgnoreCase))
+            {
+                Tray.Notify(AppInfo.ProductName, $"{exe} is already in your games list.");
+                return;
+            }
+            Config.Games.Add(exe);
+            Config.BackgroundApps.RemoveAll(a => a.Equals(exe, StringComparison.OrdinalIgnoreCase));
+            Config.Normalize();
+            SaveConfig();
+            Log.Ok($"Added {exe} as a game from the foreground app.");
+            Tray.Notify(AppInfo.ProductName, $"{exe} added as a game.");
+            _window?.RefreshAll();
+        }
+
+        /// <summary>#17: one HTTPS GET to the GitHub releases API; tray notification when a newer release exists.</summary>
+        private async Task CheckForUpdatesAsync()
+        {
+            try
+            {
+                var info = await UpdateChecker.CheckAsync();
+                if (info == null) return;   // offline / API changed: silent by design
+                if (info.UpdateAvailable)
+                {
+                    Log.Ok(info.Message);
+                    if (Config.Notifications)
+                        Tray.Notify("Update available", info.Message);
+                }
+                else
+                {
+                    Log.Info("Update check: " + info.Message);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Info($"Update check skipped ({ex.Message}).");
+            }
+        }
+
+        /// <summary>#18: register / unregister the Ctrl+Alt+P pause-resume hotkey. Safe to call repeatedly.</summary>
+        public void ApplyHotkey(bool enable)
+        {
+            try
+            {
+                if (_hotkeySource != null)
+                {
+                    UnregisterHotKey(_hotkeySource.Handle, HotkeyId);
+                    _hotkeySource.RemoveHook(WndProc);
+                    _hotkeySource.Dispose();
+                    _hotkeySource = null;
+                }
+                if (!enable) return;
+                var parameters = new HwndSourceParameters("X3DCorePinnerHotkey")
+                {
+                    Width = 0,
+                    Height = 0,
+                    WindowStyle = 0   // message-only: no visible window, receives WM_HOTKEY
+                };
+                _hotkeySource = new HwndSource(parameters);
+                _hotkeySource.AddHook(WndProc);
+                if (!RegisterHotKey(_hotkeySource.Handle, HotkeyId, MOD_CONTROL | MOD_ALT, VK_P))
+                {
+                    Log.Warn("Ctrl+Alt+P hotkey could not be registered (another app owns it). Pausing stays available from the tray and Dashboard.");
+                    _hotkeySource.RemoveHook(WndProc);
+                    _hotkeySource.Dispose();
+                    _hotkeySource = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Hotkey setup failed: {ex.Message}");
+            }
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_HOTKEY = 0x0312;
+            if (msg == WM_HOTKEY && wParam.ToInt32() == HotkeyId)
+            {
+                handled = true;
+                Dispatcher.InvokeAsync(ToggleProtection);
+            }
+            return IntPtr.Zero;
         }
 
         /// <summary>Waits for "show window" (second launch) or "exit" (installer --shutdown) signals.</summary>
@@ -280,6 +411,9 @@ namespace X3DCorePinner
         private void OnSessionEnded(SessionInfo s)
         {
             DriverHealth.Stop();
+            // #9: persist the finished session (append-only JSON lines, with retention).
+            try { SessionHistory.Append(s, Config.SessionRetentionDays); }
+            catch (Exception ex) { Log.Warn($"Session history append failed: {ex.Message}"); }
             if (Config.Notifications)
                 Tray.Notify("Game session ended",
                     $"{s.Game} closed after {Math.Round(s.Duration.TotalMinutes)} min. {s.ProcessesRestored} processes restored to all cores.");
@@ -346,6 +480,7 @@ namespace X3DCorePinner
             _restoreEvent = null;
             try { ev?.Set(); } catch { }
             try { ev?.Dispose(); xv?.Dispose(); rv?.Dispose(); } catch { }
+            try { ApplyHotkey(false); } catch { }
             try { _ownership?.Dispose(); } catch { }
             try { _mutex?.ReleaseMutex(); } catch { }
             _mutex?.Dispose();
