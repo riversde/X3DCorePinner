@@ -4,6 +4,29 @@ using System.Text.Json.Serialization;
 
 namespace X3DCorePinner.Core;
 
+/// <summary>
+/// #10: per-game overrides. Keyed by game exe name. Everything optional: an empty profile
+/// changes nothing.
+/// </summary>
+public sealed class GameProfile
+{
+    /// <summary>Game executable this profile belongs to (normalized, lower-case, with .exe).</summary>
+    public string Exe { get; set; } = "";
+
+    /// <summary>Extra background apps pinned for this game only (added to the global list).</summary>
+    public List<string> AddApps { get; set; } = new();
+
+    /// <summary>Background apps NOT pinned for this game (removed from the global list).</summary>
+    public List<string> RemoveApps { get; set; } = new();
+
+    /// <summary>Override the global "lower priority" setting; null = follow the global setting.</summary>
+    public bool? LowerPriority { get; set; }
+
+    /// <summary>False = do not protect while this game runs (some titles run better on the
+    /// frequency CCD). The game stays in the Games list; it simply never starts a session.</summary>
+    public bool Protect { get; set; } = true;
+}
+
 /// <summary>User configuration persisted as JSON (config.json).</summary>
 public sealed class AppConfig
 {
@@ -19,7 +42,14 @@ public sealed class AppConfig
     public bool LowerPriority { get; set; } = false;
     public bool CloseToTray { get; set; } = true;
     public int LogRetentionDays { get; set; } = 14;
-    public int ConfigVersion { get; set; } = 1;
+
+    /// <summary>#9: keep game-session history for this many days (0 = keep everything).</summary>
+    public int SessionRetentionDays { get; set; } = 30;
+
+    /// <summary>#10: per-game overrides, keyed by normalized game exe name.</summary>
+    public List<GameProfile> Profiles { get; set; } = new();
+
+    public int ConfigVersion { get; set; } = 2;
 
     [JsonIgnore]
     public static string FilePath => Path.Combine(AppInfo.ConfigDir, "config.json");
@@ -46,6 +76,7 @@ public sealed class AppConfig
                 var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), JsonOpts);
                 if (cfg != null)
                 {
+                    Migrate(cfg);
                     cfg.Normalize();
                     return cfg;
                 }
@@ -59,6 +90,21 @@ public sealed class AppConfig
         var def = CreateDefault();
         def.Save();
         return def;
+    }
+
+    /// <summary>
+    /// #10: migration from ConfigVersion 1 (no profiles) to 2. Version 1 files simply gain an
+    /// empty profile list; nothing is lost and no user data is inferred.
+    /// </summary>
+    internal static AppConfig Migrate(AppConfig cfg)
+    {
+        if (cfg.ConfigVersion < 2)
+        {
+            cfg.Profiles ??= new List<GameProfile>();
+            cfg.ConfigVersion = 2;
+            Log.Ok("Configuration migrated to version 2 (per-game profiles supported).");
+        }
+        return cfg;
     }
 
     /// <summary>Deep copy, so the engine thread never shares lists the UI is editing.</summary>
@@ -90,6 +136,30 @@ public sealed class AppConfig
             .ToList();
         IntervalSeconds = Math.Clamp(IntervalSeconds, 2, 60);
         LogRetentionDays = Math.Clamp(LogRetentionDays, 1, 365);
+        SessionRetentionDays = Math.Clamp(SessionRetentionDays, 0, 365);
+
+        // #10: normalize profiles - exe names normalized, de-duplicated, lists normalized.
+        Profiles = (Profiles ?? new List<GameProfile>())
+            .Where(p => p != null && !string.IsNullOrWhiteSpace(p.Exe))
+            .GroupBy(p => NormalizeExe(p.Exe))
+            .Select(g =>
+            {
+                var p = g.First();
+                p.Exe = g.Key;
+                p.AddApps = NormalizeList(p.AddApps);
+                p.RemoveApps = NormalizeList(p.RemoveApps);
+                return p;
+            })
+            .OrderBy(p => p.Exe, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>#10: the profile for a game exe, or null. Exe may be a full path or bare name.</summary>
+    public GameProfile? ProfileFor(string? gameExe)
+    {
+        if (string.IsNullOrWhiteSpace(gameExe)) return null;
+        string key = NormalizeExe(gameExe);
+        return Profiles.FirstOrDefault(p => string.Equals(p.Exe, key, StringComparison.OrdinalIgnoreCase));
     }
 
     public static string NormalizeExe(string name)

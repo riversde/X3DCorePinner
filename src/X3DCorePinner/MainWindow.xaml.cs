@@ -483,7 +483,8 @@ namespace X3DCorePinner
             try
             {
                 var topo = _app.Topology;
-                var items = await Task.Run(() => SystemAudit.Run(topo));
+                var lastCapture = FrameResults.LoadRecent(AppInfo.ReportsDir, 1).FirstOrDefault();
+                var items = await Task.Run(() => SystemAudit.Run(topo, lastCapture));
                 AuditList.ItemsSource = items.Select(i => new AuditRow(i, FindBrush(i.Status switch
                 {
                     AuditStatus.Ok => "OkBrush",

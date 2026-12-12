@@ -105,6 +105,7 @@ public sealed class PinningEngine : IDisposable
     private readonly CpuTopology _topology;
     private readonly IProcessSource _source;
     private readonly PinJournal? _journal;
+    private readonly IProcessStartSource? _startSource;
     private readonly object _gate = new();      // state + collections (short holds)
     private readonly object _mutation = new();  // whole pin / restore / recovery transactions
     private readonly object _life = new();      // Start / Stop
@@ -129,6 +130,11 @@ public sealed class PinningEngine : IDisposable
     private volatile bool _recoveryPending;
     // True between Start and Stop. Read without locks by the loop (Stop holds _life while it waits for the loop).
     private volatile bool _running;
+
+    // #8: event-driven pinning throttle (the polling tick stays the backstop).
+    private long _lastEventPassTicks;
+    private int _eventPassPending;
+    private const long EventPassMinIntervalMs = 750;
     // Start() was called while the previous loop was still shutting down: start again once it ends.
     private bool _restartWhenStopped;
     private bool _recoveryPendingWarned;
@@ -147,12 +153,17 @@ public sealed class PinningEngine : IDisposable
 
     /// <param name="source">Process access; defaults to the real Windows implementation.</param>
     /// <param name="journal">Crash-recovery journal; null disables it (the app passes <see cref="PinJournal.CreateDefault"/>).</param>
-    public PinningEngine(CpuTopology topology, AppConfig config, IProcessSource? source = null, PinJournal? journal = null)
+    /// <param name="startSource">#8: process-start notifications for immediate pinning; null disables (the polling tick stays the backstop).</param>
+    public PinningEngine(CpuTopology topology, AppConfig config, IProcessSource? source = null, PinJournal? journal = null, IProcessStartSource? startSource = null)
     {
         _topology = topology;
         _config = config;
         _source = source ?? WindowsProcessSource.Instance;
         _journal = journal;
+        _startSource = startSource;
+        // #8: subscribed for the engine's lifetime; the handler no-ops unless a session is
+        // active, and Stop() pauses the source itself.
+        if (_startSource != null) _startSource.ProcessStarted += OnProcessStarted;
         _state = topology.IsDualCcdX3D ? EngineState.Paused : EngineState.Unsupported;
     }
 
@@ -261,6 +272,7 @@ public sealed class PinningEngine : IDisposable
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
             _running = true;
+            _startSource?.Start();
             SetState(EngineState.Watching);
             Log.Ok($"Protection enabled. V-Cache CCD CPUs {_topology.VCacheCcd!.CpuRange}, background apps go to CPUs {_topology.FrequencyCcd!.CpuRange}.");
             _loop = Task.Run(() => LoopAsync(token));
@@ -293,6 +305,7 @@ public sealed class PinningEngine : IDisposable
             _cts = null;
             _loop = null;
         }
+        _startSource?.Stop();   // no events while paused; the subscription stays for the next Start()
         if (_topology.IsDualCcdX3D) SetState(EngineState.Paused);
         Log.Info("Protection paused.");
         return true;
@@ -382,6 +395,64 @@ public sealed class PinningEngine : IDisposable
         }
     }
 
+    /// <summary>True while process-start notifications can pin apps immediately (#8).</summary>
+    public bool EventPinningActive => _startSource?.IsAvailable == true;
+
+    /// <summary>
+    /// Test hook (#8): the self-tests drive <see cref="Tick"/> directly instead of the watch
+    /// loop, so they mark the engine as running without starting the loop. Production code
+    /// only ever sets this through <see cref="Start"/> / <see cref="Stop"/>.
+    /// </summary>
+    internal void SetRunningForTests(bool value) => _running = value;
+
+    /// <summary>
+    /// #8: a listed background app started. Pin immediately instead of waiting for the next
+    /// tick. Throttled (one pass per <see cref="EventPassMinIntervalMs"/>, with one pending
+    /// re-run) because browsers and launchers start many processes at once. Every safety rule
+    /// of the normal pass applies: fresh snapshot, game-tree exclusion, identity binding,
+    /// write-ahead journal. A missed or throttled event only delays a pin - the tick backstops it.
+    /// </summary>
+    private void OnProcessStarted(int pid, string name)
+    {
+        try
+        {
+            if (!Volatile.Read(ref _running)) return;
+            EngineState st;
+            string? game;
+            lock (_gate) { st = _state; game = _currentGame; }
+            if (st != EngineState.Protecting || game == null) return; // only during an active session
+
+            string stripped = ProcessNames.StripExe(name);
+            if (IsProtected(stripped)) return;
+            bool listed;
+            lock (_gate)
+                listed = EffectiveBackgroundApps(game).Any(a =>
+                    string.Equals(ProcessNames.StripExe(a), stripped, StringComparison.OrdinalIgnoreCase));
+            if (!listed) return;
+
+            long now = Environment.TickCount64;
+            if (now - Interlocked.Read(ref _lastEventPassTicks) < EventPassMinIntervalMs)
+            {
+                Interlocked.Exchange(ref _eventPassPending, 1);
+                return;
+            }
+            RunEventPass();
+            if (Interlocked.Exchange(ref _eventPassPending, 0) == 1) RunEventPass();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Event-driven pin failed: {ex.Message}");
+        }
+    }
+
+    private void RunEventPass()
+    {
+        Interlocked.Exchange(ref _lastEventPassTicks, Environment.TickCount64);
+        var snap = TakeSnapshot();
+        int added = PinPass(snap);
+        if (added > 0) lock (_gate) _sessionPinnedTotal += added;
+    }
+
     private void EndSessionIfActive(string reason)
     {
         string? game;
@@ -412,8 +483,18 @@ public sealed class PinningEngine : IDisposable
     private string? FindRunningGame(ProcessSnapshot snap)
     {
         List<string> games;
-        lock (_gate) games = _config.Games.ToList();
-        return games.FirstOrDefault(snap.HasAny);
+        List<GameProfile> profiles;
+        lock (_gate) { games = _config.Games.ToList(); profiles = _config.Profiles.ToList(); }
+        foreach (var g in games)
+        {
+            if (!snap.HasAny(g)) continue;
+            // #10: a profile with Protect=false keeps the game listed but never starts a session.
+            var prof = profiles.FirstOrDefault(p =>
+                string.Equals(ProcessNames.StripExe(p.Exe), ProcessNames.StripExe(g), StringComparison.OrdinalIgnoreCase));
+            if (prof != null && !prof.Protect) continue;
+            return g;
+        }
+        return null;
     }
 
     /// <summary>
@@ -443,6 +524,34 @@ public sealed class PinningEngine : IDisposable
             _sessionGameTree.UnionWith(tree);
             return tree;
         }
+    }
+
+    /// <summary>
+    /// #10: background apps and lower-priority setting in effect for <paramref name="game"/>:
+    /// the global list plus the game's profile additions minus its removals; the profile's
+    /// LowerPriority override (if any) wins over the global setting.
+    /// </summary>
+    internal List<string> EffectiveBackgroundApps(string? game)
+    {
+        AppConfig cfg;
+        lock (_gate) cfg = _config;
+        var apps = cfg.BackgroundApps.ToList();
+        var prof = cfg.ProfileFor(game);
+        if (prof != null)
+        {
+            foreach (var a in prof.AddApps)
+                if (!apps.Contains(a, StringComparer.OrdinalIgnoreCase)) apps.Add(a);
+            if (prof.RemoveApps.Count > 0)
+                apps = apps.Where(a => !prof.RemoveApps.Contains(a, StringComparer.OrdinalIgnoreCase)).ToList();
+        }
+        return apps;
+    }
+
+    internal bool EffectiveLowerPriority(string? game)
+    {
+        AppConfig cfg;
+        lock (_gate) cfg = _config;
+        return cfg.ProfileFor(game)?.LowerPriority ?? cfg.LowerPriority;
     }
 
     private bool IsListedGame(string name)
@@ -490,9 +599,9 @@ public sealed class PinningEngine : IDisposable
             bool lowerPriority;
             lock (_gate)
             {
-                apps = _config.BackgroundApps.ToList();
+                apps = EffectiveBackgroundApps(_currentGame);
                 games = new HashSet<string>(_config.Games.Select(ProcessNames.StripExe), StringComparer.OrdinalIgnoreCase);
-                lowerPriority = _config.LowerPriority;
+                lowerPriority = EffectiveLowerPriority(_currentGame);
             }
             ulong allCores = _topology.AllCoresMask;
 

@@ -751,10 +751,151 @@ if (OperatingSystem.IsWindows())
 }
 else Console.WriteLine("SKIP  live Windows process access (not Windows)");
 
+// ===================== v1.3 feature tests =====================
+
+// #8: event-driven pinning - a listed app that starts mid-session is pinned immediately
+var s8 = new FakeSource();
+s8.Add(30, 1, "Game", ALL);
+var cfg8 = chromeCfg.Clone();
+var start8 = new FakeStartSource();
+var e8 = new PinningEngine(topo, cfg8, s8, null, start8) { GameSettleDelay = TimeSpan.Zero };
+e8.Tick(ct);
+start8.Start();
+e8.SetRunningForTests(true);   // tests drive Tick directly; the loop would set this in Start()
+Check(e8.State == EngineState.Protecting, "#8 setup: session active");
+s8.Add(50, 1, "chrome", ALL);            // browser tab process starts mid-match
+start8.Raise(50, "chrome.exe");
+Check(s8[50].Mask == FQ, "#8: process started mid-session is pinned immediately (no tick needed)");
+s8.Add(51, 1, "notepad", ALL);           // not listed
+start8.Raise(51, "notepad.exe");
+Check(s8[51].Mask == ALL, "#8: unlisted process is not pinned by an event");
+s8.Remove(30); e8.Tick(ct);              // session ends
+Check(e8.State != EngineState.Protecting, "#8 setup: session ended");
+s8.Add(52, 1, "chrome", ALL);
+start8.Raise(52, "chrome.exe");
+Check(s8[52].Mask == ALL, "#8: no session, no event pinning");
+
+// #9: session history persistence + retention
+string histPath = Path.Combine(tmpDir, "history.jsonl");
+var log9 = new SessionLog(histPath);
+log9.Append(new SessionInfo("cod.exe", DateTime.Now.AddHours(-5), 12, TimeSpan.FromMinutes(40), 12));
+log9.Append(new SessionInfo("cs2.exe", DateTime.Now.AddMinutes(-10), 3, TimeSpan.FromMinutes(5), 3));
+log9.Append(new SessionInfo("", DateTime.Now, 0, TimeSpan.Zero, 0));   // ignored
+File.AppendAllText(histPath, "not json\n");                            // corrupt line skipped
+var loaded9 = log9.Load();
+Check(loaded9.Count == 2 && loaded9[0].Game == "cs2.exe" && loaded9[1].ProcessesPinned == 12,
+      $"#9: sessions persisted, newest first, corrupt line skipped ({loaded9.Count})");
+log9.Retain(60);   // both inside 60 days
+Check(log9.Load().Count == 2, "#9: retention keeps recent sessions");
+log9.Append(new SessionInfo("old.exe", DateTime.Now.AddDays(-100), 1, TimeSpan.FromMinutes(1), 1));
+log9.Retain(30);
+Check(log9.Load().All(r => r.Game != "old.exe") && log9.Load().Count == 2, "#9: retention drops old sessions");
+
+// #10: per-game profiles
+var cfg10 = chromeCfg.Clone();
+cfg10.Games.Add("other.exe");
+cfg10.Profiles.Add(new GameProfile { Exe = "other.exe", Protect = false });
+var s10 = new FakeSource();
+s10.Add(31, 1, "other", ALL);
+s10.Add(10, 1, "chrome", ALL);
+var e10 = Eng(topo, cfg10, s10, null);
+e10.Tick(ct);
+Check(e10.State != EngineState.Protecting && s10[10].Mask == ALL, "#10: Protect=false keeps the game listed but starts no session");
+var cfg10b = chromeCfg.Clone();
+cfg10b.Games.Add("other.exe");
+cfg10b.Profiles.Add(new GameProfile { Exe = "other.exe", AddApps = new() { "discord.exe" }, RemoveApps = new() { "chrome.exe" } });
+var s10b = new FakeSource();
+s10b.Add(31, 1, "other", ALL); s10b.Add(10, 1, "chrome", ALL); s10b.Add(11, 1, "discord", ALL);
+Eng(topo, cfg10b, s10b, null).Tick(ct);
+Check(s10b[11].Mask == FQ && s10b[10].Mask == ALL, "#10: profile AddApps pinned, RemoveApps left alone for that game");
+var cfg10c = chromeCfg.Clone();
+cfg10c.LowerPriority = false;
+cfg10c.Games.Add("other.exe");
+cfg10c.Profiles.Add(new GameProfile { Exe = "other.exe", LowerPriority = true });
+var s10c = new FakeSource();
+s10c.Add(31, 1, "other", ALL); s10c.Add(10, 1, "chrome", ALL);
+Eng(topo, cfg10c, s10c, null).Tick(ct);
+Check(s10c[10].Priority == System.Diagnostics.ProcessPriorityClass.BelowNormal, "#10: profile LowerPriority override wins");
+// migration from v1
+var migrated = AppConfig.Migrate(new AppConfig { ConfigVersion = 1, Games = new() { "cod.exe" } });
+Check(migrated.ConfigVersion == 2 && migrated.Profiles.Count == 0, "#10: ConfigVersion 1 migrates to 2 with empty profiles");
+
+// #11: launcher library scanning
+string steamDir = Path.Combine(tmpDir, "steam");
+Directory.CreateDirectory(Path.Combine(steamDir, "steamapps", "common", "My Game"));
+File.WriteAllText(Path.Combine(steamDir, "steamapps", "appmanifest_123.acf"),
+    "\"AppState\"\n\t\"appid\" \"123\"\n\t\"name\" \"My Game\"\n\t\"installdir\" \"My Game\"\n}");
+File.WriteAllText(Path.Combine(steamDir, "steamapps", "common", "My Game", "game.exe"), "x");
+File.WriteAllText(Path.Combine(steamDir, "steamapps", "common", "My Game", "unins000.exe"), "x");
+var vdfPaths = GameLibraryScanner.ParseVdfPaths("\"folders\"\n{\n\t\"0\"\t\t\"C:\\\\SteamLib\"\n}");
+Check(vdfPaths.Any(p => p.Contains("SteamLib")), "#11: libraryfolders.vdf paths parsed");
+var steamGames = GameLibraryScanner.ScanSteam(steamDir);
+Check(steamGames.Any(g => g.DisplayName == "My Game" && g.ExeNames.Contains("game.exe") && !g.ExeNames.Contains("unins000.exe")),
+      "#11: Steam manifest + exe detected, helper exes skipped");
+string epicDir = Path.Combine(tmpDir, "epic");
+Directory.CreateDirectory(epicDir);
+File.WriteAllText(Path.Combine(epicDir, "abc.item"),
+    "{\"DisplayName\": \"Fortnite\", \"LaunchExecutable\": \"FortniteClient-Win64-Shipping.exe\"}");
+var epicGames = GameLibraryScanner.ScanEpic(epicDir);
+Check(epicGames.Any(g => g.DisplayName == "Fortnite" && g.BestExe == "fortniteclient-win64-shipping.exe"),
+      "#11: Epic manifest detected with exe name");
+
+// #12: overlay verdict depends on the capture, not on overlays merely running
+Check(SystemAudit.OverlayItem(Array.Empty<string>(), Fakes.MkCapture("Independent Flip")).Status == AuditStatus.Ok,
+      "#12: no overlays running -> Ok");
+Check(SystemAudit.OverlayItem(new[] { "Discord" }, Fakes.MkCapture("Independent Flip")).Status == AuditStatus.Info,
+      "#12: overlays running, capture not composed -> Info");
+Check(SystemAudit.OverlayItem(new[] { "Discord" }, Fakes.MkCapture("Composed by DWM")).Status == AuditStatus.Warn,
+      "#12: overlays running AND capture composed -> Warn");
+Check(SystemAudit.OverlayItem(new[] { "Discord" }, null).Status == AuditStatus.Info,
+      "#12: overlays running, no capture -> Info (not a warning)");
+
+// #17: update-check version comparison
+Check(UpdateChecker.IsNewer("1.3.0", "1.2.0") && !UpdateChecker.IsNewer("1.2.0", "1.3.0")
+      && !UpdateChecker.IsNewer("1.2.0", "1.2.0") && UpdateChecker.IsNewer("v1.3.0-beta1", "1.2.0")
+      && !UpdateChecker.IsNewer("garbage", "1.2.0"),
+      "#17: IsNewer compares versions, ignores prerelease suffix, rejects garbage");
+
+// #25: residency override for the parking check
+var ev25 = new ParkingHealthEvaluator { WarmUp = TimeSpan.Zero, MinSamples = 3 };
+ev25.StartSession(DateTime.Now);
+for (int i = 1; i <= 5; i++)
+    ev25.Add(DateTime.Now.AddSeconds(i), 0.0, vCacheUtilPct: 40, freqUtilPct: 2);   // 0% parked, but workload on V-Cache
+Check(ev25.Status == DriverHealthStatus.Healthy && ev25.ResidencyConfirmed,
+      "#25: unparked cores with confirmed V-Cache residency -> Healthy (no false warning)");
+Check(ev25.VerdictNote != null, "#25: verdict explains the residency override");
+var ev25b = new ParkingHealthEvaluator { WarmUp = TimeSpan.Zero, MinSamples = 3 };
+ev25b.StartSession(DateTime.Now);
+for (int i = 1; i <= 5; i++)
+    ev25b.Add(DateTime.Now.AddSeconds(i), 0.0);   // no residency data at all
+Check(ev25b.Status == DriverHealthStatus.NotParking && !ev25b.ResidencyConfirmed,
+      "#25: unparked cores without residency data still warn");
+var ev25c = new ParkingHealthEvaluator { WarmUp = TimeSpan.Zero, MinSamples = 3 };
+ev25c.StartSession(DateTime.Now);
+for (int i = 1; i <= 5; i++)
+    ev25c.Add(DateTime.Now.AddSeconds(i), 0.0, vCacheUtilPct: 5, freqUtilPct: 45);  // workload on frequency CCD
+Check(ev25c.Status == DriverHealthStatus.NotParking, "#25: workload NOT on V-Cache -> still warns");
+
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
 return fails;
 
 // ---------------------------------------------------------------- fakes
+
+sealed class Fakes
+{
+    public static FrameResult MkCapture(string mode) => new("cod.exe", "t", DateTime.Now, true, "c.csv", 100, 60, 40, 30, 16,
+        null, null, null, mode, 100, "CPU", "v");
+}
+
+sealed class FakeStartSource : IProcessStartSource
+{
+    public event Action<int, string>? ProcessStarted;
+    public bool IsAvailable { get; private set; }
+    public void Start() => IsAvailable = true;
+    public void Stop() => IsAvailable = false;
+    public void Dispose() { }
+    public void Raise(int pid, string name) => ProcessStarted?.Invoke(pid, name);
+}
 
 sealed class FakeProc
 {

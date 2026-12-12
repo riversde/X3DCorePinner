@@ -13,7 +13,7 @@
 .EXAMPLE
     .\Publish-ToGitHub.ps1             # repo + first push
     .\Publish-ToGitHub.ps1 -Release    # repo + push + v1.0.0 release
-    .\Publish-ToGitHub.ps1 -Private    # private repo instead of public
+    .\Publish-ToGitHub.ps1 -Private    # private repo instead of public (also makes an existing repo private)
 #>
 [CmdletBinding()]
 param(
@@ -124,6 +124,16 @@ if ($LASTEXITCODE -ne 0) {
         '--push') | Out-Null
 } else {
     Write-Host 'Repo already exists - pushing to it.' -ForegroundColor Yellow
+    # -Private on an existing repo: apply it explicitly (gh repo create is skipped above).
+    # Without -Private the current visibility is left exactly as it is - this script never
+    # makes an existing private repository public.
+    $current = (& gh repo view "$login/$RepoName" --json visibility --jq .visibility).Trim()
+    if ($Private -and $current -ne 'PRIVATE') {
+        Write-Host "Changing visibility from $current to PRIVATE." -ForegroundColor Yellow
+        Invoke-Native gh @('repo', 'edit', "$login/$RepoName", '--visibility', 'private', '--accept-visibility-change-consequences') | Out-Null
+    } else {
+        Write-Host "Visibility: $current (unchanged)."
+    }
     & git remote get-url origin *> $null
     if ($LASTEXITCODE -ne 0) { Invoke-Native git @('remote', 'add', 'origin', "https://github.com/$login/$RepoName.git") | Out-Null }
     Invoke-Native git @('push', '-u', 'origin', 'main') | Out-Null

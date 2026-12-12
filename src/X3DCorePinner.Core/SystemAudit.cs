@@ -22,7 +22,8 @@ public static class SystemAudit
         "NVIDIA Overlay", "XboxGameBarWidgets", "Overwolf", "obs64", "Medal", "outplayed"
     };
 
-    public static List<AuditItem> Run(CpuTopology topo)
+    /// <param name="lastCapture">Most recent frame-analysis result, used to judge whether running overlays actually force DWM composition.</param>
+    public static List<AuditItem> Run(CpuTopology topo, FrameResult? lastCapture = null)
     {
         var items = new List<AuditItem>();
         void Add(AuditItem i) => items.Add(i);
@@ -59,6 +60,26 @@ public static class SystemAudit
                 topo.IsDualCcdX3D ? "Install the latest AMD chipset driver (full install) so games are steered to the V-Cache CCD." : ""));
         else
             Add(new AuditItem("AMD 3D V-Cache driver", AuditStatus.Warn, "amd3dvcacheSvc is installed but not running.", "Set the service to Automatic and start it, or reinstall the AMD chipset driver."));
+
+        // 3b. V-Cache optimizer driver and chipset package versions (#12)
+        string? drvVer = VCacheDriverVersion();
+        string? chipVer = ChipsetPackageVersion();
+        if (drvVer != null || chipVer != null)
+            Add(new AuditItem("AMD chipset / V-Cache driver version", AuditStatus.Info,
+                string.Join("; ", new[] { chipVer != null ? $"AMD Chipset Software {chipVer}" : null, drvVer != null ? $"amd3dvcache.sys {drvVer}" : null }.Where(x => x != null)),
+                topo.IsDualCcdX3D ? "Keep the chipset driver current (amd.com > Drivers > Chipsets); reinstall it after changing the CPU." : ""));
+        else if (topo.IsDualCcdX3D)
+            Add(new AuditItem("AMD chipset / V-Cache driver version", AuditStatus.Warn, "Could not find the AMD chipset package or the V-Cache optimizer driver file.",
+                "Install the latest AMD chipset driver (full install)."));
+
+        // 3c. Xbox Game Bar: AMD's driver relies on its game detection (known-games list) to park the frequency CCD (#12)
+        string? gameBar = GameBarVersion();
+        if (gameBar != null)
+            Add(new AuditItem("Xbox Game Bar", AuditStatus.Ok, $"Installed ({gameBar}). AMD's V-Cache driver uses its game detection.",
+                topo.IsDualCcdX3D ? "If a game is not steered to the V-Cache CCD, press Win+G in the game and tick 'Remember this is a game'. Keep Game Bar updated (Microsoft Store)." : ""));
+        else
+            Add(new AuditItem("Xbox Game Bar", topo.IsDualCcdX3D ? AuditStatus.Warn : AuditStatus.Info, "Not installed (or not found for this user).",
+                topo.IsDualCcdX3D ? "Install Xbox Game Bar from the Microsoft Store. AMD's V-Cache driver uses Game Bar's game detection to park the frequency CCD; without it games are not steered to the V-Cache CCD." : ""));
 
         // 4. V-Cache driver preference
         object? defType = RegValue(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Services\amd3dvcache\Preferences", "DefaultType");
@@ -107,16 +128,112 @@ public static class SystemAudit
         else
             Add(new AuditItem("Optimizations for windowed games", AuditStatus.Info, "Windows default."));
 
-        // 11. Overlays
+        // 11. Overlays: running is only information; a capture that shows DWM composition makes it a warning (#12)
         var running = OverlayProcesses
             .Where(n => { var p = Process.GetProcessesByName(n); bool any = p.Length > 0; foreach (var x in p) x.Dispose(); return any; })
             .ToList();
-        Add(running.Count > 0
-            ? new AuditItem("Overlay / capture apps", AuditStatus.Warn, "Running: " + string.Join(", ", running),
-                "Overlays drawn on a borderless game can force DWM composition. Disable the in-game overlays you do not need.")
-            : new AuditItem("Overlay / capture apps", AuditStatus.Ok, "None of the known overlays are running."));
+        Add(OverlayItem(running, lastCapture));
+
+        // 12. VBS / Memory Integrity (#12)
+        Add(VbsItem());
+
+        // 13. Windows build (#12)
+        Add(new AuditItem("Windows version", AuditStatus.Info, WindowsVersion()));
 
         return items;
+    }
+
+    /// <summary>Overlay row: Info when overlays merely run, Warn when the latest capture was composed by DWM.</summary>
+    public static AuditItem OverlayItem(IReadOnlyList<string> running, FrameResult? lastCapture)
+    {
+        if (running.Count == 0)
+            return new AuditItem("Overlay / capture apps", AuditStatus.Ok, "None of the known overlays are running.");
+        bool composed = lastCapture != null
+                        && lastCapture.MainPresentMode.Contains("Composed", StringComparison.OrdinalIgnoreCase);
+        string list = "Running: " + string.Join(", ", running);
+        if (composed)
+            return new AuditItem("Overlay / capture apps", AuditStatus.Warn,
+                $"{list}. Your last frame capture ({lastCapture!.Game}, {lastCapture.CapturedAt:yyyy-MM-dd HH:mm}) was composed by DWM ({lastCapture.MainPresentMode}).",
+                "An overlay drawn on a borderless game can force DWM composition. Disable the in-game overlays you do not need, then capture again.");
+        return new AuditItem("Overlay / capture apps", AuditStatus.Info,
+            $"{list}. Only a problem if a frame capture shows DWM composition" + (lastCapture != null ? $" - your last capture used {lastCapture.MainPresentMode}." : " - run Frame analysis to check."));
+    }
+
+    private static AuditItem VbsItem()
+    {
+        object? hvci = RegValue(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled");
+        object? vbs = RegValue(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Control\DeviceGuard", "EnableVirtualizationBasedSecurity");
+        bool hvciOn = hvci is int h && h == 1;
+        string vbsText = vbs is int v ? (v == 1 ? "VBS enabled" : "VBS disabled") : "VBS: Windows default";
+        return new AuditItem("VBS / Memory Integrity", AuditStatus.Info,
+            $"Memory Integrity {(hvciOn ? "on" : "off")}; {vbsText}.",
+            hvciOn ? "Security feature; it can cost a few percent in some games. Leave it on unless you have measured a difference (Windows Security > Device security > Core isolation)." : "");
+    }
+
+    private static string WindowsVersion()
+    {
+        const string nt = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        string build = RegValue(Registry.LocalMachine, nt, "CurrentBuild") as string ?? "?";
+        string display = RegValue(Registry.LocalMachine, nt, "DisplayVersion") as string ?? "";
+        string edition = RegValue(Registry.LocalMachine, nt, "EditionID") as string ?? "";
+        string ubr = RegValue(Registry.LocalMachine, nt, "UBR") is int u ? $".{u}" : "";
+        // ProductName still says "Windows 10" on Windows 11; the build number tells them apart.
+        string product = int.TryParse(build, out int b) && b >= 22000 ? "Windows 11" : "Windows 10";
+        return $"{product} {edition} {display} (build {build}{ubr})".Replace("  ", " ").Trim();
+    }
+
+    private static string? VCacheDriverVersion()
+    {
+        try
+        {
+            string? image = RegValue(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Services\amd3dvcache", "ImagePath") as string;
+            string sysRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            string path = string.IsNullOrWhiteSpace(image)
+                ? Path.Combine(sysRoot, @"System32\drivers\amd3dvcache.sys")
+                : image.Replace(@"\SystemRoot", sysRoot, StringComparison.OrdinalIgnoreCase)
+                       .Replace(@"\??\", "")
+                       .TrimStart('\\');
+            if (!Path.IsPathRooted(path)) path = Path.Combine(sysRoot, path);
+            if (!File.Exists(path)) return null;
+            var v = FileVersionInfo.GetVersionInfo(path);
+            return string.IsNullOrWhiteSpace(v.FileVersion) ? null : v.FileVersion.Trim();
+        }
+        catch { return null; }
+    }
+
+    private static string? ChipsetPackageVersion()
+    {
+        foreach (var root in new[] { @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" })
+        {
+            try
+            {
+                using var k = Registry.LocalMachine.OpenSubKey(root);
+                if (k == null) continue;
+                foreach (var sub in k.GetSubKeyNames())
+                {
+                    using var s = k.OpenSubKey(sub);
+                    if (s?.GetValue("DisplayName") is string name && name.Contains("AMD Chipset Software", StringComparison.OrdinalIgnoreCase)
+                        && s.GetValue("DisplayVersion") is string ver)
+                        return ver;
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private static string? GameBarVersion()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
+            var pkg = k?.GetSubKeyNames().Where(n => n.StartsWith("Microsoft.XboxGamingOverlay_", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(n => n).FirstOrDefault();
+            if (pkg == null) return null;
+            var parts = pkg.Split('_');
+            return parts.Length > 1 ? parts[1] : "installed";
+        }
+        catch { return null; }
     }
 
     private static object? RegValue(RegistryKey root, string path, string name)
