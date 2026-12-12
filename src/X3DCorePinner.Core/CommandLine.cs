@@ -10,7 +10,8 @@ namespace X3DCorePinner.Core;
 ///   --shutdown         ask a running instance to exit cleanly (it restores all pinned apps) and wait
 ///   --enable-startup   register the "Start with Windows" logon task
 ///   --disable-startup  remove the logon task
-///   --restore-all      exact crash recovery (if no instance runs), then listed apps still on the frequency CCD back to all cores
+///   --restore-all      if an instance runs: ask IT to do an emergency restore (it owns its pins);
+///                      otherwise exact crash recovery, then listed apps still on the frequency CCD back to all cores
 ///   --cleanup          uninstall: --shutdown, --disable-startup, --restore-all, delete %ProgramData% data
 ///
 /// Exit codes: 0 = success, 1 = running instance did not exit in time, 2 = startup task failed, 3 = error.
@@ -20,6 +21,7 @@ public static class CommandLine
     public const string MutexName = @"Global\PRFRAG.X3DCorePinner.SingleInstance";
     public const string ShowEventName = @"Global\PRFRAG.X3DCorePinner.Show";
     public const string ExitEventName = @"Global\PRFRAG.X3DCorePinner.Exit";
+    public const string RestoreEventName = @"Global\PRFRAG.X3DCorePinner.Restore";
 
     public static readonly string[] Commands =
         { "--shutdown", "--enable-startup", "--disable-startup", "--restore-all", "--cleanup" };
@@ -50,8 +52,7 @@ public static class CommandLine
                     return StartupTask.Uninstall(out _) ? 0 : 2;
 
                 case "--restore-all":
-                    RestoreAll();
-                    return 0;
+                    return RestoreAll() ? 0 : 1;
 
                 case "--cleanup":
                     bool stopped = ShutdownRunningInstance(TimeSpan.FromSeconds(20));
@@ -63,7 +64,13 @@ public static class CommandLine
                         Log.Warn("Uninstall cleanup: the running instance did not exit in time. Its apps and %ProgramData% data were left alone.");
                         return 1;
                     }
-                    RestoreAll();
+                    if (!RestoreAll())
+                    {
+                        // Unresolved restores are still in the journal: keep it so a reinstall (or a
+                        // manual --restore-all) can finish them, and say so.
+                        Log.Warn($"Uninstall cleanup incomplete: some apps could not be restored yet, so {SecureFolder.ProtectedRoot} (crash journal) was kept. Run --restore-all later or reboot.");
+                        return 1;
+                    }
                     try
                     {
                         if (Directory.Exists(SecureFolder.ProtectedRoot))
@@ -87,15 +94,33 @@ public static class CommandLine
     /// a running instance owns its journal), then the emergency sweep: listed apps still on
     /// exactly the frequency CCD go back to all cores. Apps with any other affinity are left alone.
     /// </summary>
-    private static void RestoreAll()
+    /// <returns>True if nothing is left to restore (or the running instance was asked to do it).</returns>
+    private static bool RestoreAll()
     {
+        if (IsRunning())
+        {
+            // The running instance owns its pinned apps and journal: never change them from a
+            // second engine. Ask it to run its own emergency restore instead.
+            try
+            {
+                using var ev = EventWaitHandle.OpenExisting(RestoreEventName);
+                ev.Set();
+                Log.Ok("--restore-all: asked the running X3D Core Pinner to do an emergency restore.");
+                return true;
+            }
+            catch (Exception ex) when (ex is WaitHandleCannotBeOpenedException or UnauthorizedAccessException)
+            {
+                Log.Warn("--restore-all: X3D Core Pinner is running but could not be asked to restore (older version?). Use Emergency restore in the app, or exit it first.");
+                return false;
+            }
+        }
+
         var topo = CpuTopology.Detect();
-        bool live = IsRunning();
-        using var engine = new PinningEngine(topo, AppConfig.Load(), journal: live ? null : PinJournal.CreateDefault());
-        if (live) Log.Info("--restore-all: X3D Core Pinner is running, so its crash journal is left to it; only the emergency sweep runs.");
-        else engine.RecoverFromJournal();
-        if (!topo.IsDualCcdX3D) return;
-        engine.RestoreAllByName();
+        var journal = PinJournal.CreateDefault();
+        using var engine = new PinningEngine(topo, AppConfig.Load(), journal: journal);
+        engine.RecoverFromJournal();
+        if (topo.IsDualCcdX3D) engine.RestoreAllByName();
+        return engine.PendingRestoreCount == 0 && !journal.Exists;
     }
 
     /// <summary>

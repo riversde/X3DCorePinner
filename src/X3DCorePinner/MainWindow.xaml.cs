@@ -329,11 +329,15 @@ namespace X3DCorePinner
         private void BtnRestore_Click(object sender, RoutedEventArgs e)
         {
             var r = MessageBox.Show(this,
-                "Set every listed background app back to all CPU cores now?\n\nUse this if apps were left pinned after a crash. If a game is running, protection re-applies on the next check unless you pause it first.",
+                "Restore background apps now?\n\nApps X3D Core Pinner moved are put back exactly as they were. Other listed apps that are still limited to the frequency CCD (for example after a crash) go back to all cores. The game, everything it started and apps with any other affinity are not touched.\n\nIf a game is running, protection re-applies on the next check unless you pause it first.",
                 AppInfo.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (r != MessageBoxResult.Yes) return;
-            int n = _app.Engine.RestoreAllByName();
-            MessageBox.Show(this, $"{n} process(es) set back to all cores.", AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+            var (exact, swept) = _app.EmergencyRestore();
+            int left = _app.Engine.PendingRestoreCount;
+            MessageBox.Show(this,
+                $"{exact} app(s) restored to their original cores.\n{swept} other listed app(s) set back to all cores." +
+                (left > 0 ? $"\n{left} app(s) could not be restored yet (in use by the game or access denied); they are retried automatically." : ""),
+                AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
             RefreshAll();
         }
 
@@ -564,12 +568,18 @@ namespace X3DCorePinner
 
         /// <summary>One PresentMon capture + analysis; the result is saved as JSON next to the CSV.</summary>
         private async Task<(FrameStats Stats, FrameResult Result, string Csv, string? Json)> CaptureOnceAsync(
-            string game, int seconds, string label, bool? protectionOn, IProgress<string> progress)
+            string game, int seconds, string label, bool? protectionOn, IProgress<string> progress, Func<string?>? validate = null)
         {
             string pm = await PresentMonService.EnsureAsync(progress, CancellationToken.None);
             string csv = await PresentMonService.CaptureAsync(pm, game, seconds, progress, CancellationToken.None);
             progress.Report("Analyzing...");
             var stats = await Task.Run(() => PresentMonService.Analyze(csv));
+            // Check the conditions BEFORE publishing a labelled result.
+            if (validate?.Invoke() is string invalid)
+            {
+                Log.Warn($"Frame analysis {game} [{label}] discarded: {invalid} (CSV kept: {csv})");
+                throw new InvalidOperationException(invalid);
+            }
             var result = FrameResult.From(stats, game, label, protectionOn, csv, DateTime.Now);
             string? json = FrameResults.Save(result, csv);
             Log.Ok($"Frame analysis {game} [{label}]: avg {stats.AvgFps} FPS, 1% low {stats.OnePercentLowFps}, 0.1% low {stats.PointOneLowFps}, {stats.Bottleneck}");
@@ -640,7 +650,8 @@ namespace X3DCorePinner
             if (answer != MessageBoxResult.OK) return;
 
             if (_app.ExclusiveOperation != null) return;
-            bool wasRunning = _app.Engine.IsRunning;
+            bool wasRunning = _app.Engine.IsActive;
+            int emergencyGen = _app.EmergencyGeneration;
             _app.ExclusiveOperation = "A frame-analysis A/B run";
             SetFaBusy(true);
             FaAbResults.Visibility = Visibility.Collapsed;
@@ -650,16 +661,20 @@ namespace X3DCorePinner
             try
             {
                 // ---- A: protection off
-                if (_app.Engine.IsRunning)
+                if (_app.Engine.IsActive || _app.Engine.IsRunning)
                 {
                     FaProgress.Text = "A (protection off): pausing protection and restoring background apps...";
                     bool stopped = await Task.Run(() => _app.Engine.Stop());
                     if (!stopped) throw new InvalidOperationException("Protection did not pause in time, so capture A would not be a clean 'off' measurement.");
                     await Task.Delay(TimeSpan.FromSeconds(3));
                 }
-                var a = await CaptureOnceAsync(game, seconds, "A: protection off", false, stepA);
-                if (_app.Engine.IsRunning)
-                    throw new InvalidOperationException("Protection was turned on during capture A, so A is not a clean 'off' measurement.");
+                if (_app.Engine.PendingRestoreCount > 0)
+                    throw new InvalidOperationException($"{_app.Engine.PendingRestoreCount} app(s) could not be restored, so capture A would not be a clean 'off' measurement.");
+                string? CheckA() =>
+                    _app.Engine.IsRunning || _app.Engine.IsActive ? "Protection was turned on during capture A, so A is not a clean 'off' measurement."
+                    : _app.EmergencyGeneration != emergencyGen ? "An emergency restore ran during the A/B run."
+                    : null;
+                var a = await CaptureOnceAsync(game, seconds, "A: protection off", false, stepA, CheckA);
 
                 // ---- B: protection on
                 FaProgress.Text = "B (protection on): starting protection...";
@@ -670,10 +685,14 @@ namespace X3DCorePinner
                 if (_app.Engine.State != EngineState.Protecting)
                     throw new InvalidOperationException($"Protection did not start for {game}. Is the game still running?");
                 await Task.Delay(TimeSpan.FromSeconds(5)); // let pinned apps settle on the frequency CCD
-                var b = await CaptureOnceAsync(game, seconds, "B: protection on", true, stepB);
-
-                if (_app.Engine.State != EngineState.Protecting)
-                    throw new InvalidOperationException("Protection stopped during capture B, so B is not a clean 'on' measurement.");
+                DateTime sessionB = _app.Engine.SessionStart;
+                string? CheckB() =>
+                    _app.Engine.State != EngineState.Protecting ? "Protection stopped during capture B, so B is not a clean 'on' measurement."
+                    : _app.Engine.SessionStart != sessionB || !string.Equals(_app.Engine.CurrentGame, game, StringComparison.OrdinalIgnoreCase)
+                        ? "The game session changed during capture B."
+                    : _app.EmergencyGeneration != emergencyGen ? "An emergency restore ran during the A/B run, so B is not a clean 'on' measurement."
+                    : null;
+                var b = await CaptureOnceAsync(game, seconds, "B: protection on", true, stepB, CheckB);
                 ShowFrameStats(b.Stats);
                 ShowComparison(a.Result, b.Result);
                 FaProgress.Text = a.Json != null && b.Json != null
@@ -691,13 +710,16 @@ namespace X3DCorePinner
                 string? restoreProblem = null;
                 try
                 {
-                    if (wasRunning && !_app.Engine.IsRunning) _app.Engine.Start();
-                    else if (!wasRunning && _app.Engine.IsRunning)
+                    // IsActive = the user's intended state (a start queued behind a slow pause counts as on).
+                    if (wasRunning && !_app.Engine.IsActive) _app.Engine.Start();
+                    else if (!wasRunning && _app.Engine.IsActive)
                     {
-                        if (!await Task.Run(() => _app.Engine.Stop())) restoreProblem = "protection did not pause in time";
+                        if (!await Task.Run(() => _app.Engine.Stop())) restoreProblem = "protection is still pausing (apps are being restored)";
                     }
-                    if (_app.Engine.IsRunning != wasRunning && restoreProblem == null)
+                    if (_app.Engine.IsActive != wasRunning && restoreProblem == null)
                         restoreProblem = wasRunning ? "protection could not be turned back on" : "protection could not be paused again";
+                    else if (wasRunning && _app.Engine.State == EngineState.Paused)
+                        FaProgress.Text += "  Protection turns back on as soon as the earlier pause finishes.";
                 }
                 catch (Exception ex) { restoreProblem = ex.Message; }
                 if (restoreProblem != null)

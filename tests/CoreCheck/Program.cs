@@ -215,8 +215,9 @@ var srcB = new FakeSource();
 srcB.Add(30, 1, "Game", ALL); srcB.Add(31, 30, "chrome", FQ); srcB.Add(32, 31, "chrome", FQ);
 srcB.Add(10, 1, "chrome", FQ); srcB.Add(40, 1, "XboxPcAppCE", FQ); srcB.Add(11, 1, "chrome", 0xF0);
 var jB = new PinJournal(Path.Combine(tmpDir, "b1.json"));
-new PinningEngine(topo, chromeCfg, srcB, jB).RestoreAllByName();
-Check(srcB[30].OpenCalls == 0 && srcB[31].OpenCalls == 0 && srcB[32].OpenCalls == 0 && srcB[40].OpenCalls == 0,
+var engB1 = new PinningEngine(topo, chromeCfg, srcB, jB);
+var swept = engB1.RestoreAllByName();
+Check(srcB[30].AllOpens == 0 && srcB[31].AllOpens == 0 && srcB[32].AllOpens == 0 && srcB[40].AllOpens == 0 && swept.Swept == 1,
       "emergency restore never opens the game, its child/grandchild or protected processes");
 Check(srcB[10].Mask == ALL && srcB[31].Mask == FQ && srcB[32].Mask == FQ, "emergency restore resets the listed app left on the frequency CCD; game tree untouched");
 Check(srcB[11].Mask == 0xF0, "emergency restore leaves a custom (non-frequency-CCD) affinity alone");
@@ -294,6 +295,137 @@ Check(new PinningEngine(tIntel, chromeCfg, srcU, jU).RecoverFromJournal() == 0 &
 jU.Save(new[] { new PinJournalEntry(10, srcU[10].Start, "chrome", 0x1_0000_0000UL, false) });
 new PinningEngine(topo, chromeCfg, srcU, jU).RecoverFromJournal();
 Check(srcU[10].Mask == FQ, "recorded mask outside this CPU is rejected, not broadened");
+
+// ---- Round 2 of the independent review
+static PinningEngine Eng(CpuTopology t, AppConfig c, FakeSource s, PinJournal? j) => new(t, c, s, j) { GameSettleDelay = TimeSpan.Zero };
+
+// B1a: launcher seen, then exits; its child (a listed app) is still part of the game -> zero opens
+var srcL = new FakeSource();
+srcL.Add(30, 1, "Game", ALL); srcL.Add(31, 30, "Launcher", ALL);
+var engL = Eng(topo, chromeCfg, srcL, null);
+engL.Tick(ct);
+srcL.Remove(31); srcL.Add(32, 31, "chrome", ALL);
+engL.Tick(ct);
+Check(srcL[32].AllOpens == 0 && srcL[32].Mask == ALL, "B1a: child of an exited game launcher is never opened");
+// ... and the same when the launcher exits during the settle wait (between the two start-up snapshots)
+var srcL2 = new FakeSource();
+srcL2.Add(30, 1, "Game", ALL); srcL2.Add(31, 30, "Launcher", ALL);
+srcL2.BeforeSnapshot = n => { if (n == 2) { srcL2.Remove(31); srcL2.Add(32, 31, "chrome", ALL); } };
+Eng(topo, chromeCfg, srcL2, null).Tick(ct);
+Check(srcL2[32].AllOpens == 0, "B1a: launcher exiting during the settle wait - its child is never opened");
+
+// B1b: a pinned app that becomes a listed game is never opened by emergency restore; restored once the game is gone
+var srcG = new FakeSource();
+srcG.Add(30, 1, "Game", ALL); srcG.Add(10, 1, "chrome", 0xF);
+var jG = new PinJournal(Path.Combine(tmpDir, "g.json"));
+var engG = Eng(topo, chromeCfg, srcG, jG);
+engG.Tick(ct);
+var cfgG = chromeCfg.Clone(); cfgG.Games.Add("chrome.exe"); cfgG.Normalize(); engG.UpdateConfig(cfgG);
+int before = srcG[10].AllOpens;
+engG.RestoreAllByName();
+Check(srcG[10].AllOpens == before && srcG[10].Mask == FQ && jG.Exists && engG.PendingRestoreCount == 1,
+      "B1b: app reclassified as a game: zero opens on emergency restore, kept tracked + journaled");
+engG.Tick(ct);
+Check(srcG[10].AllOpens == before, "B1b: tick with a reclassified game: tracked validation does not open it");
+engG.UpdateConfig(chromeCfg);
+srcG.Remove(30);
+engG.Tick(ct);
+Check(srcG[10].Mask == 0xF && !jG.Exists, "B1b: restored to its own original once it is no longer a game (session ended)");
+
+// B2: replacement with a creation time EQUAL to the snapshot time is rejected too
+var srcE = new FakeSource();
+srcE.Add(30, 1, "Game", ALL); srcE.Add(10, 1, "chrome", ALL);
+srcE.ReplaceOnOpen = pid => pid == 10; srcE.ReplaceAtSameTime = true;
+var engE = Eng(topo, chromeCfg, srcE, null);
+engE.Tick(ct);
+Check(srcE[10].Mask == ALL && engE.GetPinned().Count == 0, "B2: replacement created at exactly the snapshot time is not changed");
+
+// M2a: priority restore fails -> affinity left on target, record kept; a later start restores BOTH
+var prioCfg = chromeCfg.Clone(); prioCfg.LowerPriority = true; prioCfg.Normalize();
+var srcP = new FakeSource();
+srcP.Add(30, 1, "Game", ALL); srcP.Add(10, 1, "chrome", 0xF);
+var jP = new PinJournal(Path.Combine(tmpDir, "p.json"));
+var engP = Eng(topo, prioCfg, srcP, jP);
+engP.Tick(ct);
+Check(srcP[10].Priority == System.Diagnostics.ProcessPriorityClass.BelowNormal, "M2a setup: priority lowered");
+srcP[10].DenyPriority = true; srcP.Remove(30);
+engP.Tick(ct);
+Check(srcP[10].Mask == FQ && jP.Exists, "M2a: failed priority restore leaves the affinity marker and the journal");
+srcP[10].DenyPriority = false;
+Eng(topo, prioCfg, srcP, jP).RecoverFromJournal();
+Check(srcP[10].Mask == 0xF && srcP[10].Priority == System.Diagnostics.ProcessPriorityClass.Normal && !jP.Exists,
+      "M2a: after a restart both affinity and priority are restored");
+
+// M2b: recovery denied, then the user sets a custom mask; the retry must leave it alone
+var srcV = new FakeSource();
+srcV.Add(10, 1, "chrome", FQ, deny: true);
+var jV = new PinJournal(Path.Combine(tmpDir, "v.json"));
+jV.Save(new[] { new PinJournalEntry(10, srcV[10].Start, "chrome", 0xF0, false) });
+var engV = new PinningEngine(topo, chromeCfg, srcV, jV);
+engV.RecoverFromJournal();
+Check(jV.Exists && engV.PendingRestoreCount == 1, "M2b: denied recovery entry kept for retry");
+srcV[10].Deny = false; srcV[10].Mask = 0xF;
+engV.RestoreAll();
+Check(srcV[10].Mask == 0xF && !jV.Exists, "M2b: retry re-checks the target mask - a manual change is respected");
+
+// M3a: startup recovery postponed (snapshot failed); first game tick resolves it BEFORE planning
+var srcQ = new FakeSource();
+srcQ.Add(30, 1, "Game", ALL); srcQ.Add(10, 1, "chrome", FQ);
+var jQ = new PinJournal(Path.Combine(tmpDir, "q.json"));
+jQ.Save(new[] { new PinJournalEntry(10, srcQ[10].Start, "chrome", 0xF, false) });
+var engQ = Eng(topo, chromeCfg, srcQ, jQ);
+srcQ.FailSnapshot = true;
+engQ.RecoverFromJournal();
+srcQ.FailSnapshot = false;
+Check(jQ.Exists && srcQ[10].Mask == FQ, "M3a: failed startup snapshot keeps the journal");
+engQ.Tick(ct);
+Check(srcQ[10].Mask == FQ && engQ.GetPinned().Any(p => p.Pid == 10 && p.OriginalMask == 0xF), "M3a: next tick recovers first, then pins with the real original");
+srcQ.Remove(30); engQ.Tick(ct);
+Check(srcQ[10].Mask == 0xF && !jQ.Exists, "M3a: final restore returns the user's original mask");
+
+// M3b: an app already exactly on the frequency CCD without a pinned parent is a manual choice -> untouched
+var srcM = new FakeSource();
+srcM.Add(30, 1, "Game", ALL); srcM.Add(10, 1, "chrome", FQ);
+var jM = new PinJournal(Path.Combine(tmpDir, "m.json"));
+var engM = Eng(topo, chromeCfg, srcM, jM);
+engM.Tick(ct);
+Check(engM.GetPinned().Count == 0 && !jM.Exists, "M3b: pre-existing frequency-CCD mask is not tracked or journaled");
+srcM.Remove(30); engM.Tick(ct);
+Check(srcM[10].Mask == FQ, "M3b: and is left on the frequency CCD after the session");
+// ... while a child that inherited the mask from a pinned parent is tracked and restored to all cores
+var srcI = new FakeSource();
+srcI.Add(30, 1, "Game", ALL); srcI.Add(10, 1, "chrome", ALL);
+var engI = Eng(topo, chromeCfg, srcI, null);
+engI.Tick(ct);
+srcI.Add(11, 10, "chrome", FQ);
+engI.Tick(ct);
+srcI.Remove(30); engI.Tick(ct);
+Check(srcI[11].Mask == ALL && srcI[10].Mask == ALL, "M3b: inherited child restored to all cores");
+
+// M5a: a stop that times out still ends in Paused, and a start queued behind it happens afterwards
+var srcT = new FakeSource();
+srcT.Add(30, 1, "Game", ALL); srcT.Add(10, 1, "chrome", ALL);
+var gateT = new ManualResetEventSlim(true);
+srcT.OnSetAffinity = (pid, mask) => { if (mask == ALL) gateT.Wait(); };
+var engT = new PinningEngine(topo, chromeCfg, srcT, null) { GameSettleDelay = TimeSpan.Zero, StopTimeout = TimeSpan.FromMilliseconds(100) };
+bool WaitFor(Func<bool> cond, int ms = 5000) { var sw = System.Diagnostics.Stopwatch.StartNew(); while (!cond() && sw.ElapsedMilliseconds < ms) Thread.Sleep(20); return cond(); }
+engT.Start();
+Check(WaitFor(() => engT.State == EngineState.Protecting), "M5a setup: protecting");
+gateT.Reset();
+bool stoppedT = engT.Stop();
+Check(!stoppedT && engT.IsRunning && !engT.IsActive, "M5a: timed-out stop reports false; loop still running; intent is off");
+gateT.Set();
+Check(WaitFor(() => !engT.IsRunning && engT.State == EngineState.Paused) && engT.CurrentGame == null && srcT[10].Mask == ALL,
+      "M5a: when the slow restore finishes the engine ends Paused with apps restored");
+gateT.Reset();
+engT.Start();
+Check(WaitFor(() => engT.State == EngineState.Protecting), "M5a setup 2: protecting again");
+engT.Stop();
+engT.Start();
+Check(engT.IsActive, "M5a: start during a slow stop is queued (intent on)");
+gateT.Set();
+Check(WaitFor(() => engT.IsRunning && engT.State == EngineState.Protecting), "M5a: queued start runs after the stop finishes");
+engT.Stop();
 
 try { Directory.Delete(tmpDir, true); } catch { }
 
@@ -394,7 +526,8 @@ sealed class FakeProc
 {
     public int Pid, Parent; public string Name = ""; public long Start; public ulong Mask;
     public System.Diagnostics.ProcessPriorityClass Priority = System.Diagnostics.ProcessPriorityClass.Normal;
-    public bool Deny; public int OpenCalls;
+    public bool Deny, DenyPriority; public int OpenCalls, QueryOpens;
+    public int AllOpens => OpenCalls + QueryOpens;
 }
 
 sealed class FakeSource : IProcessSource
@@ -403,6 +536,11 @@ sealed class FakeSource : IProcessSource
     private long _clock = 1000;
     public int SnapshotCalls;
     public bool FailSnapshot;
+    /// <summary>Called with the 1-based snapshot number before each snapshot is taken.</summary>
+    public Action<int>? BeforeSnapshot;
+    /// <summary>With ReplaceOnOpen: the replacement's creation time equals the snapshot time (boundary case).</summary>
+    public bool ReplaceAtSameTime;
+    private long _snapTime;
     /// <summary>Simulates PID reuse between the snapshot and OpenProcess for the given PIDs.</summary>
     public Func<int, bool>? ReplaceOnOpen;
     public Action<int, ulong>? OnSetAffinity;
@@ -410,11 +548,17 @@ sealed class FakeSource : IProcessSource
     public void Add(int pid, int parent, string name, ulong mask, bool deny = false) =>
         _p[pid] = new FakeProc { Pid = pid, Parent = parent, Name = name, Mask = mask, Deny = deny, Start = ++_clock };
     public void Remove(int pid) => _p.Remove(pid);
-    public long CurrentTime() => _clock;
-    public long? GetStartTime(int pid) => _p.TryGetValue(pid, out var x) ? x.Start : null;
+    public long CurrentTime() { _snapTime = ++_clock; return _snapTime; }
+    public long? GetStartTime(int pid)
+    {
+        if (!_p.TryGetValue(pid, out var x)) return null;
+        x.QueryOpens++;
+        return x.Start;
+    }
     public IReadOnlyList<ProcEntry> Snapshot()
     {
         SnapshotCalls++;
+        BeforeSnapshot?.Invoke(SnapshotCalls);
         if (FailSnapshot) throw new System.ComponentModel.Win32Exception(5, "snapshot failed (test)");
         return _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name)).ToList();
     }
@@ -422,7 +566,7 @@ sealed class FakeSource : IProcessSource
     {
         if (!_p.TryGetValue(pid, out var x)) return null;
         if (ReplaceOnOpen?.Invoke(pid) == true)
-            _p[pid] = x = new FakeProc { Pid = pid, Parent = x.Parent, Name = x.Name, Mask = x.Mask, Start = ++_clock };
+            _p[pid] = x = new FakeProc { Pid = pid, Parent = x.Parent, Name = x.Name, Mask = x.Mask, Start = ReplaceAtSameTime ? _snapTime : ++_clock };
         x.OpenCalls++;
         if (x.Deny) throw new UnauthorizedAccessException("Access is denied.");
         return new H(x, this);
@@ -436,7 +580,11 @@ sealed class FakeSource : IProcessSource
         public ulong GetAffinity() => _x.Mask;
         public void SetAffinity(ulong mask) { _src.OnSetAffinity?.Invoke(_x.Pid, mask); _x.Mask = mask; }
         public System.Diagnostics.ProcessPriorityClass GetPriority() => _x.Priority;
-        public void SetPriority(System.Diagnostics.ProcessPriorityClass v) => _x.Priority = v;
+        public void SetPriority(System.Diagnostics.ProcessPriorityClass v)
+        {
+            if (_x.DenyPriority) throw new UnauthorizedAccessException("Access is denied (priority).");
+            _x.Priority = v;
+        }
         public void Dispose() { }
     }
 }

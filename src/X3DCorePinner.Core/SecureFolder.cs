@@ -70,22 +70,27 @@ public static class SecureFolder
             else
                 return true;
 
-            foreach (FileSystemAccessRule r in rules)
-            {
-                if (r.AccessControlType != AccessControlType.Allow) continue;
-                if ((r.FileSystemRights & WriteRights) == 0) continue;
-                var sid = (SecurityIdentifier)r.IdentityReference;
-                if (sid.Equals(Admins) || sid.Equals(LocalSystem) || sid.Equals(TrustedInstaller)) continue;
-                // CREATOR OWNER only applies to children created later - by admins in a protected folder.
-                if (sid.Equals(CreatorOwner) && r.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)) continue;
-                return true;
-            }
-            return false;
+            return HasNonAdminWrite(rules);
         }
         catch
         {
             return true;
         }
+    }
+
+    private static bool HasNonAdminWrite(AuthorizationRuleCollection rules)
+    {
+        foreach (FileSystemAccessRule r in rules)
+        {
+            if (r.AccessControlType != AccessControlType.Allow) continue;
+            if ((r.FileSystemRights & WriteRights) == 0) continue;
+            var sid = (SecurityIdentifier)r.IdentityReference;
+            if (sid.Equals(Admins) || sid.Equals(LocalSystem) || sid.Equals(TrustedInstaller)) continue;
+            // CREATOR OWNER only applies to children created later - by admins in a protected folder.
+            if (sid.Equals(CreatorOwner) && r.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)) continue;
+            return true;
+        }
+        return false;
     }
 
     /// <summary>True if the running exe and its folder are protected from non-admin changes.</summary>
@@ -106,26 +111,35 @@ public static class SecureFolder
         return true;
     }
 
+    /// <summary>Result of checking a file the elevated app is about to trust.</summary>
+    public enum FileTrust { Trusted, Untrusted, Unknown }
+
     /// <summary>
-    /// True if a file is a regular file (not a link), owned by Administrators/SYSTEM/TrustedInstaller
-    /// and not writable by anyone else. Anything the elevated app acts on must pass this.
-    /// Returns false on any error (fail closed).
+    /// Trusted: a regular file (not a link), owned by Administrators/SYSTEM/TrustedInstaller and
+    /// not writable by anyone else. Untrusted: verified to fail one of those. Unknown: it could
+    /// not be inspected right now (the caller must neither trust nor delete it).
     /// </summary>
-    public static bool IsTrustedFile(string path)
+    public static FileTrust CheckFile(string path)
     {
         try
         {
             var fi = new FileInfo(path);
-            if (!fi.Exists || fi.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
-            var owner = fi.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
-            if (owner == null || !(owner.Equals(Admins) || owner.Equals(LocalSystem) || owner.Equals(TrustedInstaller))) return false;
-            return !IsWritableByNonAdmins(path);
+            if (!fi.Exists) return FileTrust.Unknown;
+            if (fi.Attributes.HasFlag(FileAttributes.ReparsePoint)) return FileTrust.Untrusted;
+            var acl = fi.GetAccessControl();
+            var owner = acl.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (owner == null) return FileTrust.Unknown;
+            if (!(owner.Equals(Admins) || owner.Equals(LocalSystem) || owner.Equals(TrustedInstaller))) return FileTrust.Untrusted;
+            return HasNonAdminWrite(acl.GetAccessRules(true, true, typeof(SecurityIdentifier))) ? FileTrust.Untrusted : FileTrust.Trusted;
         }
         catch
         {
-            return false;
+            return FileTrust.Unknown;
         }
     }
+
+    /// <summary>True only if <see cref="CheckFile"/> verified the file as trusted.</summary>
+    public static bool IsTrustedFile(string path) => CheckFile(path) == FileTrust.Trusted;
 
     /// <summary>
     /// Give a file the admin-only security this app expects: owner Administrators, explicit

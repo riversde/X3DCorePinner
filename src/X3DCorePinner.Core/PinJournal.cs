@@ -119,11 +119,18 @@ public sealed class PinJournal
             {
                 EnsureFolder();
                 if (!File.Exists(FilePath)) return JournalReadStatus.None;
-                if (_secure && !SecureFolder.IsTrustedFile(FilePath))
+                if (_secure)
                 {
-                    Log.Warn("Pin journal ignored: the file is not owned and protected by Administrators, so it was not written by this app. It was deleted. Use Emergency restore if an app is still limited to the frequency CCD.");
-                    DeleteLocked();
-                    return JournalReadStatus.Rejected;
+                    switch (SecureFolder.CheckFile(FilePath))
+                    {
+                        case SecureFolder.FileTrust.Unknown:
+                            Log.Warn("Pin journal could not be checked right now; it was kept and will be retried.");
+                            return JournalReadStatus.Unavailable;
+                        case SecureFolder.FileTrust.Untrusted:
+                            Log.Warn("Pin journal ignored: the file is not owned and protected by Administrators, so it was not written by this app. It was deleted. Use Emergency restore if an app is still limited to the frequency CCD.");
+                            DeleteLocked();
+                            return JournalReadStatus.Rejected;
+                    }
                 }
                 text = File.ReadAllText(FilePath);
             }
@@ -162,11 +169,17 @@ public sealed class PinJournal
     {
         try
         {
+            string dir = Path.GetDirectoryName(FilePath)!;
+            if (!Directory.Exists(dir)) return true;
+            EnsureFolder(); // re-lock and refuse a junction before deleting anything in it
             if (File.Exists(FilePath)) File.Delete(FilePath);
-            string? dir = Path.GetDirectoryName(FilePath);
-            if (dir != null && Directory.Exists(dir))
-                foreach (var t in Directory.GetFiles(dir, "pinned*.tmp"))
+            // Only our own temp files: pinned.<32 hex>.tmp
+            foreach (var t in Directory.GetFiles(dir, "pinned.*.tmp"))
+            {
+                string mid = Path.GetFileName(t)["pinned.".Length..^".tmp".Length];
+                if (mid.Length == 32 && mid.All(Uri.IsHexDigit))
                     try { File.Delete(t); } catch { }
+            }
             return true;
         }
         catch (Exception ex)

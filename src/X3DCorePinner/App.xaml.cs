@@ -18,6 +18,7 @@ namespace X3DCorePinner
         private Mutex? _mutex;
         private EventWaitHandle? _showEvent;
         private EventWaitHandle? _exitEvent;
+        private EventWaitHandle? _restoreEvent;
         private Thread? _showListener;
         private global::X3DCorePinner.MainWindow? _window;
         private bool _exiting;
@@ -67,6 +68,7 @@ namespace X3DCorePinner
             }
             _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
             _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
+            _restoreEvent = new EventWaitHandle(false, EventResetMode.AutoReset, CommandLine.RestoreEventName);
             _showListener = new Thread(ShowListenerLoop) { IsBackground = true, Name = "ShowListener" };
             _showListener.Start();
 
@@ -98,7 +100,7 @@ namespace X3DCorePinner
             Tray = new TrayService();
             Tray.OpenRequested += ShowMainWindow;
             Tray.ToggleRequested += ToggleProtection;
-            Tray.RestoreRequested += () => Engine.RestoreAllByName();
+            Tray.RestoreRequested += () => EmergencyRestore();
             Tray.ExitRequested += ExitApp;
 
             // ---- crash recovery: restore apps a previous run left on the frequency CCD
@@ -149,15 +151,23 @@ namespace X3DCorePinner
         /// <summary>Waits for "show window" (second launch) or "exit" (installer --shutdown) signals.</summary>
         private void ShowListenerLoop()
         {
-            while (_showEvent != null && _exitEvent != null)
+            while (_showEvent != null && _exitEvent != null && _restoreEvent != null)
             {
                 try
                 {
-                    int which = WaitHandle.WaitAny(new WaitHandle[] { _showEvent, _exitEvent });
+                    int which = WaitHandle.WaitAny(new WaitHandle[] { _showEvent, _exitEvent, _restoreEvent });
                     if (_exiting) return;
                     if (which == 0)
                     {
                         Dispatcher.InvokeAsync(ShowMainWindow);
+                    }
+                    else if (which == 2)
+                    {
+                        Dispatcher.InvokeAsync(() =>
+                        {
+                            Log.Info("Emergency restore requested from the command line.");
+                            EmergencyRestore();
+                        });
                     }
                     else
                     {
@@ -192,6 +202,18 @@ namespace X3DCorePinner
             _window.Focus();
         }
 
+        /// <summary>Incremented by every emergency restore; an A/B run compares it to detect one.</summary>
+        public int EmergencyGeneration { get; private set; }
+
+        /// <summary>Emergency restore from the tray, the window or the command line.</summary>
+        public (int Exact, int Swept) EmergencyRestore()
+        {
+            EmergencyGeneration++;
+            var r = Engine.RestoreAllByName();
+            _window?.RefreshAll();
+            return r;
+        }
+
         public void ToggleProtection()
         {
             if (Engine.State == EngineState.Unsupported) return;
@@ -200,9 +222,10 @@ namespace X3DCorePinner
                 Tray.Notify(AppInfo.ProductName, $"{ExclusiveOperation} is running and controls protection right now. Wait for it to finish.");
                 return;
             }
-            if (Engine.IsRunning)
+            if (Engine.IsActive)
             {
-                Engine.Stop();
+                if (!Engine.Stop())
+                    Tray.Notify(AppInfo.ProductName, "Pausing is taking longer than expected (apps are still being restored). Protection stays off and the Dashboard updates when it finishes.");
                 Config.EngineEnabled = false;
             }
             else
@@ -293,10 +316,12 @@ namespace X3DCorePinner
             try { Tray?.Dispose(); } catch { }
             var ev = _showEvent;
             var xv = _exitEvent;
+            var rv = _restoreEvent;
             _showEvent = null;
             _exitEvent = null;
+            _restoreEvent = null;
             try { ev?.Set(); } catch { }
-            try { ev?.Dispose(); xv?.Dispose(); } catch { }
+            try { ev?.Dispose(); xv?.Dispose(); rv?.Dispose(); } catch { }
             try { _mutex?.ReleaseMutex(); } catch { }
             _mutex?.Dispose();
             base.OnExit(e);

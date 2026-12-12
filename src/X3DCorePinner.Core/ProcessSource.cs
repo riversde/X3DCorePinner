@@ -104,7 +104,11 @@ public sealed class ProcessSnapshot
     /// True if an opened handle can be the process listed under that PID in this snapshot:
     /// a process created after the snapshot was taken is a PID-reuse replacement.
     /// </summary>
-    public bool IsSameInstance(IProcessHandle h) => h.StartTime != 0 && h.StartTime <= TakenAt;
+    /// <remarks>
+    /// Equality is rejected too (conservative). This is a plausibility bound, not an identity
+    /// binding: Toolhelp does not return creation times with the enumeration.
+    /// </remarks>
+    public bool IsSameInstance(IProcessHandle h) => h.StartTime != 0 && h.StartTime < TakenAt;
 
     /// <summary>PID -> parent PID (input for <see cref="ProcessTree.Descendants"/>).</summary>
     public IReadOnlyDictionary<int, int> ParentOf { get; }
