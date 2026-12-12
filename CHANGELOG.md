@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 - unreleased
+## 1.2.0 - 2026-12-12
 Reliability, lower overhead and measurable results.
 
 - **New: crash recovery.** Before an app's affinity is changed, it and its original affinity are written to a journal in the admin-only `%ProgramData%\X3DCorePinner\pinned.json`. If X3D Core Pinner crashes or is killed, the next start (or `--restore-all` when the app is not running) restores each app that is still the same process (PID + creation time + name), is not part of a running game and is still limited to exactly the frequency CCD; apps you changed by hand in the meantime are left alone. The result is shown as a notification and on the Dashboard. The journal is deleted only when every app has been restored; an app that cannot be restored right now stays tracked and is retried. Recovery is best effort: an app whose journal entry was never written (for example if the journal folder cannot be written) is not covered - use *Emergency restore*.
