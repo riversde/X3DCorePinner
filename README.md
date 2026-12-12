@@ -19,8 +19,8 @@ X3D Core Pinner fixes the second half: **only while a game you listed is running
 - **Automatic protection** - watches for your games, pins background apps on launch, restores them on exit.
 - **Real topology detection** - reads the L3 cache layout from Windows; no hard-coded core numbers.
 - **Safe by design** - never touches the game, Windows core processes, security software or anti-cheat services. Each app's *original* affinity is saved and restored (also on pause, exit and Windows sign-out). An *Emergency restore* button resets everything at any time.
-- **Crash-safe** - while a game runs, the pinned apps and their original affinity are kept in a small journal; if the app crashes or is killed, the next start puts every app back automatically.
-- **Lightweight** - one process snapshot per check instead of one per listed app.
+- **Crash-safe (best effort)** - each app is recorded in a small journal before its affinity is changed; if X3D Core Pinner crashes or is killed, the next start puts the apps back automatically and tells you so.
+- **Lightweight** - one process snapshot per check instead of one per listed app (a second one at the start of a game session).
 - **Tray app + notifications** - "Game cores protected", "Game session ended", and status in the tray tooltip.
 - **Start with Windows** - elevated logon task, no UAC prompt at every boot.
 - **Live CCD view** - load and core-parking percentage per CCD.
@@ -78,7 +78,7 @@ Use **Frame analysis > A/B: protection off vs on** in a real match: it captures 
 
 **Is it safe with anti-cheat?** The game process and everything it starts are never opened or modified, and anti-cheat services, Windows security, the Xbox app / Gaming Services and Call of Duty helper processes are on a built-in skip list (they are ignored even if you add them to Background apps). The app only changes the CPU affinity of *other* apps you listed, which is the same thing Task Manager's "Set affinity" does.
 
-**What if X3D Core Pinner crashes while a game runs?** Since v1.2 the next start restores the apps it had pinned (from a small journal in `%ProgramData%\X3DCorePinner`) and shows a notification. An app is restored only if it is still the same process and still limited to the frequency CCD, so anything you changed by hand in the meantime is left alone. Until you start it again the apps stay on the frequency CCD; *Emergency restore* (or `X3DCorePinner.exe --restore-all`) is still available.
+**What if X3D Core Pinner crashes while a game runs?** Since v1.2 the next start restores the apps it had pinned (from a small journal in `%ProgramData%\X3DCorePinner`) and shows a notification. An app is restored only if it is still the same process and still limited to the frequency CCD, so anything you changed by hand in the meantime is left alone. Until you start it again the apps stay on the frequency CCD. *Emergency restore* (or `X3DCorePinner.exe --restore-all` while the app is closed) is still available: it restores tracked apps exactly and sets listed apps that are still on the frequency CCD back to all cores; apps with any other affinity are left alone.
 
 **Is it safe to run with admin rights?** See [SECURITY.md](SECURITY.md): no telemetry, no data leaves your PC, the only network call is the optional PresentMon download from GitHub, and everything the app executes elevated is kept in admin-only folders.
 

@@ -23,6 +23,7 @@ public sealed class ParkingHealthEvaluator
 {
     private readonly Queue<(DateTime Time, double ParkedPct)> _window = new();
     private DateTime _sessionStart;
+    private DateTime _lastSample;
     private bool _active;
 
     /// <summary>Samples taken in the first part of a session are ignored (game still loading).</summary>
@@ -63,9 +64,20 @@ public sealed class ParkingHealthEvaluator
     /// <summary>Feed one sample (null = parking counter unavailable). Returns the current status.</summary>
     public DriverHealthStatus Add(DateTime time, double? frequencyCcdParkedPct)
     {
-        if (!_active || frequencyCcdParkedPct is not double pct) return Status;
+        if (!_active) return Status;
+        if (frequencyCcdParkedPct is not double pct)
+        {
+            // No reading: once the last real reading is older than the window, the verdict expires.
+            if (_window.Count > 0 && time - _lastSample > Window)
+            {
+                _window.Clear();
+                Status = DriverHealthStatus.Unknown;
+            }
+            return Status;
+        }
         if (time - _sessionStart < WarmUp) return Status;
 
+        _lastSample = time;
         _window.Enqueue((time, pct));
         while (_window.Count > 0 && time - _window.Peek().Time > Window) _window.Dequeue();
 

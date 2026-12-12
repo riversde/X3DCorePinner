@@ -95,17 +95,31 @@ public static class FrameResults
         Row("Display latency", "ms", a.AvgLatencyMs, b.AvgLatencyMs, higherIsBetter: false),
     };
 
+    /// <summary>
+    /// Present-mode note for an A/B pair: null when both used the same main mode, otherwise a
+    /// warning - a change of presentation path (e.g. Independent Flip vs DWM composed) affects
+    /// FPS and latency on its own and confounds the comparison.
+    /// </summary>
+    public static string? PresentModeChange(FrameResult a, FrameResult b) =>
+        string.Equals(a.MainPresentMode, b.MainPresentMode, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : $"Present mode changed between captures: A = {Describe(a)}, B = {Describe(b)}. That alone changes FPS and latency, so treat this comparison with care.";
+
+    private static string Describe(FrameResult r) =>
+        string.IsNullOrEmpty(r.MainPresentMode) ? "unknown" : $"{r.MainPresentMode} ({r.MainPresentModePct}%)";
+
     public static FrameDelta Row(string metric, string unit, double? a, double? b, bool higherIsBetter)
     {
         if (a is not double va || b is not double vb)
             return new FrameDelta(metric, unit, a, b, null, null, higherIsBetter, "n/a");
-        double delta = Math.Round(vb - va, 2);
-        double? pct = va != 0 ? Math.Round(100.0 * (vb - va) / va, 1) : null;
+        double rawDelta = vb - va;
+        double? rawPct = va != 0 ? 100.0 * rawDelta / va : null;
+        // Classify on the unrounded values; round only for display.
         string verdict;
-        if (pct is double p && Math.Abs(p) < SameThresholdPct) verdict = "same";
-        else if (delta == 0) verdict = "same";
-        else verdict = (delta > 0) == higherIsBetter ? "better" : "worse";
-        return new FrameDelta(metric, unit, va, vb, delta, pct, higherIsBetter, verdict);
+        if (rawPct is double p && Math.Abs(p) < SameThresholdPct) verdict = "same";
+        else if (rawDelta == 0) verdict = "same";
+        else verdict = (rawDelta > 0) == higherIsBetter ? "better" : "worse";
+        return new FrameDelta(metric, unit, va, vb, Math.Round(rawDelta, 2), rawPct is double rp ? Math.Round(rp, 1) : null, higherIsBetter, verdict);
     }
 
     /// <summary>

@@ -40,36 +40,50 @@ public static class ProcessTree
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
 
+    private const int ERROR_NO_MORE_FILES = 18;
+
     /// <summary>PID -> parent PID for every running process. Empty on failure.</summary>
     public static Dictionary<int, int> SnapshotParents()
     {
         var map = new Dictionary<int, int>();
-        foreach (var e in SnapshotEntries()) map[e.Pid] = e.ParentPid;
+        try
+        {
+            foreach (var e in SnapshotEntries()) map[e.Pid] = e.ParentPid;
+        }
+        catch (System.ComponentModel.Win32Exception) { }
         return map;
     }
 
     /// <summary>
     /// PID, parent PID and image name (without ".exe") of every running process, from a
-    /// single Toolhelp snapshot. Empty on failure.
+    /// single Toolhelp snapshot. Throws <see cref="System.ComponentModel.Win32Exception"/> if
+    /// the snapshot fails or ends early - a partial list must never be mistaken for
+    /// "these processes exited" (callers would otherwise drop records or skip exclusions).
     /// </summary>
     public static List<ProcEntry> SnapshotEntries()
     {
         var list = new List<ProcEntry>(512);
         IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap == IntPtr.Zero || snap == InvalidHandle) return list;
+        if (snap == IntPtr.Zero || snap == InvalidHandle)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "CreateToolhelp32Snapshot failed");
         try
         {
             var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
-            if (!Process32FirstW(snap, ref e)) return list;
+            if (!Process32FirstW(snap, ref e))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Process32First failed");
             do
             {
                 list.Add(new ProcEntry((int)e.th32ProcessID, (int)e.th32ParentProcessID, ProcessNames.StripExe(e.szExeFile)));
             } while (Process32NextW(snap, ref e));
+            int err = Marshal.GetLastWin32Error();
+            if (err != ERROR_NO_MORE_FILES)
+                throw new System.ComponentModel.Win32Exception(err, "Process enumeration ended early");
         }
         finally
         {
             CloseHandle(snap);
         }
+        if (list.Count == 0) throw new System.ComponentModel.Win32Exception(0, "Process snapshot was empty");
         return list;
     }
 

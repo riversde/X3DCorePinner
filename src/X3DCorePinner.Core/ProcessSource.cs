@@ -27,8 +27,20 @@ public interface IProcessHandle : IDisposable
 /// </summary>
 public interface IProcessSource
 {
-    /// <summary>Every running process. One call = one system snapshot.</summary>
+    /// <summary>
+    /// Every running process. One call = one system snapshot. Must throw (never return a
+    /// partial list) if enumeration fails.
+    /// </summary>
     IReadOnlyList<ProcEntry> Snapshot();
+
+    /// <summary>Current time on the same scale as <see cref="IProcessHandle.StartTime"/> (FILETIME, UTC).</summary>
+    long CurrentTime();
+
+    /// <summary>
+    /// Creation time of a running process using query-only access, or null if it exited or
+    /// cannot be queried. Used to detect a PID that now belongs to a different process.
+    /// </summary>
+    long? GetStartTime(int pid);
 
     /// <summary>
     /// Open a process for query + set-information. Returns null if the process no longer
@@ -59,8 +71,14 @@ public sealed class ProcessSnapshot
     private readonly Dictionary<string, List<ProcEntry>> _byName = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, ProcEntry> _byPid = new();
 
-    public ProcessSnapshot(IEnumerable<ProcEntry> entries)
+    /// <param name="takenAt">
+    /// Time just BEFORE the snapshot was taken (<see cref="IProcessSource.CurrentTime"/>). A process
+    /// opened later whose creation time is after this cannot be the one in the snapshot - its PID
+    /// was reused - so it must not be touched.
+    /// </param>
+    public ProcessSnapshot(IEnumerable<ProcEntry> entries, long takenAt = long.MaxValue)
     {
+        TakenAt = takenAt;
         foreach (var e in entries)
         {
             _byPid[e.Pid] = e;
@@ -71,6 +89,22 @@ public sealed class ProcessSnapshot
     }
 
     public int Count => _byPid.Count;
+
+    /// <summary>Time just before the snapshot was taken (FILETIME, UTC).</summary>
+    public long TakenAt { get; }
+
+    /// <summary>Take a snapshot from a source, recording the time first.</summary>
+    public static ProcessSnapshot Take(IProcessSource source)
+    {
+        long before = source.CurrentTime();
+        return new ProcessSnapshot(source.Snapshot(), before);
+    }
+
+    /// <summary>
+    /// True if an opened handle can be the process listed under that PID in this snapshot:
+    /// a process created after the snapshot was taken is a PID-reuse replacement.
+    /// </summary>
+    public bool IsSameInstance(IProcessHandle h) => h.StartTime != 0 && h.StartTime <= TakenAt;
 
     /// <summary>PID -> parent PID (input for <see cref="ProcessTree.Descendants"/>).</summary>
     public IReadOnlyDictionary<int, int> ParentOf { get; }
@@ -116,6 +150,15 @@ public sealed class WindowsProcessSource : IProcessSource
     private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
 
     public IReadOnlyList<ProcEntry> Snapshot() => ProcessTree.SnapshotEntries();
+
+    public long CurrentTime() => DateTime.UtcNow.ToFileTimeUtc();
+
+    public long? GetStartTime(int pid)
+    {
+        using var h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h.IsInvalid) return null;
+        return GetProcessTimes(h, out long created, out _, out _, out _) ? created : null;
+    }
 
     public IProcessHandle? Open(int pid)
     {

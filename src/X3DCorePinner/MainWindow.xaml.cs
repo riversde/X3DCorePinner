@@ -168,8 +168,16 @@ namespace X3DCorePinner
             BtnFaAb.IsEnabled = supported && !_faBusy;
 
             RefreshDriverBanner();
+            RecoveryBanner.Visibility = _app.RecoveryMessage != null ? Visibility.Visible : Visibility.Collapsed;
+            RecoveryBannerText.Text = _app.RecoveryMessage ?? "";
             RefreshSession();
             RefreshPinned();
+        }
+
+        private void BtnDismissRecovery_Click(object sender, RoutedEventArgs e)
+        {
+            _app.RecoveryMessage = null;
+            RefreshAll();
         }
 
         /// <summary>Show the V-Cache driver warning only while protecting and the frequency CCD is not being parked.</summary>
@@ -555,7 +563,7 @@ namespace X3DCorePinner
         }
 
         /// <summary>One PresentMon capture + analysis; the result is saved as JSON next to the CSV.</summary>
-        private async Task<(FrameStats Stats, FrameResult Result, string Csv)> CaptureOnceAsync(
+        private async Task<(FrameStats Stats, FrameResult Result, string Csv, string? Json)> CaptureOnceAsync(
             string game, int seconds, string label, bool? protectionOn, IProgress<string> progress)
         {
             string pm = await PresentMonService.EnsureAsync(progress, CancellationToken.None);
@@ -563,9 +571,9 @@ namespace X3DCorePinner
             progress.Report("Analyzing...");
             var stats = await Task.Run(() => PresentMonService.Analyze(csv));
             var result = FrameResult.From(stats, game, label, protectionOn, csv, DateTime.Now);
-            FrameResults.Save(result, csv);
+            string? json = FrameResults.Save(result, csv);
             Log.Ok($"Frame analysis {game} [{label}]: avg {stats.AvgFps} FPS, 1% low {stats.OnePercentLowFps}, 0.1% low {stats.PointOneLowFps}, {stats.Bottleneck}");
-            return (stats, result, csv);
+            return (stats, result, csv, json);
         }
 
         private bool? CurrentProtectionOn() => _app.Engine.State switch
@@ -586,9 +594,11 @@ namespace X3DCorePinner
             {
                 bool? on = CurrentProtectionOn();
                 string label = on switch { true => "Protection on", false => "Protection off", _ => "Capture" };
-                var (stats, _, csv) = await CaptureOnceAsync(game, seconds, label, on, progress);
+                var (stats, _, csv, json) = await CaptureOnceAsync(game, seconds, label, on, progress);
                 ShowFrameStats(stats);
-                FaProgress.Text = $"Done. {stats.Frames:N0} frames analyzed. CSV and JSON saved to {csv}";
+                FaProgress.Text = json != null
+                    ? $"Done. {stats.Frames:N0} frames analyzed. CSV and JSON saved to {csv}"
+                    : $"Done. {stats.Frames:N0} frames analyzed. CSV saved to {csv}; the JSON result could not be saved (see log), so it will not appear in Recent captures.";
             }
             catch (Exception ex)
             {
@@ -629,7 +639,9 @@ namespace X3DCorePinner
                 AppInfo.ProductName, MessageBoxButton.OKCancel, MessageBoxImage.Information);
             if (answer != MessageBoxResult.OK) return;
 
+            if (_app.ExclusiveOperation != null) return;
             bool wasRunning = _app.Engine.IsRunning;
+            _app.ExclusiveOperation = "A frame-analysis A/B run";
             SetFaBusy(true);
             FaAbResults.Visibility = Visibility.Collapsed;
             var progress = new Progress<string>(s => FaProgress.Text = s);
@@ -641,10 +653,13 @@ namespace X3DCorePinner
                 if (_app.Engine.IsRunning)
                 {
                     FaProgress.Text = "A (protection off): pausing protection and restoring background apps...";
-                    await Task.Run(() => _app.Engine.Stop());
+                    bool stopped = await Task.Run(() => _app.Engine.Stop());
+                    if (!stopped) throw new InvalidOperationException("Protection did not pause in time, so capture A would not be a clean 'off' measurement.");
                     await Task.Delay(TimeSpan.FromSeconds(3));
                 }
                 var a = await CaptureOnceAsync(game, seconds, "A: protection off", false, stepA);
+                if (_app.Engine.IsRunning)
+                    throw new InvalidOperationException("Protection was turned on during capture A, so A is not a clean 'off' measurement.");
 
                 // ---- B: protection on
                 FaProgress.Text = "B (protection on): starting protection...";
@@ -657,9 +672,13 @@ namespace X3DCorePinner
                 await Task.Delay(TimeSpan.FromSeconds(5)); // let pinned apps settle on the frequency CCD
                 var b = await CaptureOnceAsync(game, seconds, "B: protection on", true, stepB);
 
+                if (_app.Engine.State != EngineState.Protecting)
+                    throw new InvalidOperationException("Protection stopped during capture B, so B is not a clean 'on' measurement.");
                 ShowFrameStats(b.Stats);
                 ShowComparison(a.Result, b.Result);
-                FaProgress.Text = "A/B comparison done. Both captures are saved in the reports folder.";
+                FaProgress.Text = a.Json != null && b.Json != null
+                    ? "A/B comparison done. Both captures are saved in the reports folder."
+                    : "A/B comparison done. Note: at least one JSON result could not be saved (see log); the CSV files are in the reports folder.";
             }
             catch (Exception ex)
             {
@@ -669,12 +688,24 @@ namespace X3DCorePinner
             finally
             {
                 // Put protection back exactly as the user had it.
+                string? restoreProblem = null;
                 try
                 {
                     if (wasRunning && !_app.Engine.IsRunning) _app.Engine.Start();
-                    else if (!wasRunning && _app.Engine.IsRunning) await Task.Run(() => _app.Engine.Stop());
+                    else if (!wasRunning && _app.Engine.IsRunning)
+                    {
+                        if (!await Task.Run(() => _app.Engine.Stop())) restoreProblem = "protection did not pause in time";
+                    }
+                    if (_app.Engine.IsRunning != wasRunning && restoreProblem == null)
+                        restoreProblem = wasRunning ? "protection could not be turned back on" : "protection could not be paused again";
                 }
-                catch (Exception ex) { Log.Error($"Could not restore the protection state after A/B: {ex.Message}"); }
+                catch (Exception ex) { restoreProblem = ex.Message; }
+                if (restoreProblem != null)
+                {
+                    Log.Error($"Could not put protection back the way it was after A/B: {restoreProblem}");
+                    FaProgress.Text += $"  WARNING: could not put protection back the way it was ({restoreProblem}) - check the Dashboard.";
+                }
+                _app.ExclusiveOperation = null;
                 SetFaBusy(false);
                 RefreshAll();
                 RefreshFaHistory();
@@ -693,7 +724,8 @@ namespace X3DCorePinner
             string Pct(string metric) =>
                 rows.FirstOrDefault(r => r.Metric == metric)?.DeltaText ?? "n/a";
             FaAbSummary.Text = $"{a.Game}: with protection on, average FPS {Pct("Average FPS")}, 1% low {Pct("1% low")}, 0.1% low {Pct("0.1% low")} " +
-                               $"(A {a.CapturedAt:HH:mm}, B {b.CapturedAt:HH:mm}).";
+                               $"(A {a.CapturedAt:HH:mm}, B {b.CapturedAt:HH:mm}). Present mode: A {a.MainPresentMode} ({a.MainPresentModePct}%), B {b.MainPresentMode} ({b.MainPresentModePct}%)." +
+                               (FrameResults.PresentModeChange(a, b) is string warn ? "  " + warn : "");
             FaAbResults.Visibility = Visibility.Visible;
         }
 

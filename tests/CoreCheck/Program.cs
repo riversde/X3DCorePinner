@@ -3,6 +3,7 @@ using X3DCorePinner.Core;
 
 int fails = 0;
 void Check(bool ok, string what) { Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {what}"); if (!ok) fails++; }
+static int JCount(PinJournal j) => j.Load(out var e) == JournalReadStatus.Ok ? e.Count : -1;
 
 // 1. Config normalization
 var cfg = new AppConfig { Games = new() { " COD ", "cod.exe", "\"C:\\Games\\cs2.exe\"" }, BackgroundApps = new() { "Chrome", "cod.exe", "discord.EXE", "" }, IntervalSeconds = 0 };
@@ -114,6 +115,11 @@ Check(!t9950x.IsDualCcdX3D && !t9950x.PinningNotNeeded && t9950x.Ccds[1].Label =
 Check(t9950x.Summary.Contains("not a dual-CCD X3D"), "9950X summary");
 var tIntel = CpuTopology.FromL3("Intel", 24, L3((36, 0xFFFFFF)));
 Check(!tIntel.IsDualCcdX3D && !tIntel.PinningNotNeeded, "single 36 MB L3: not X3D");
+Check(!CpuTopology.FromL3("32+64", 32, L3((32, 0x0000FFFF), (64, 0xFFFF0000))).IsDualCcdX3D, "unequal small caches (32/64 MB): not dual-CCD X3D");
+var t96x128 = CpuTopology.FromL3("96+128", 32, L3((96, 0x0000FFFF), (128, 0xFFFF0000)));
+Check(!t96x128.IsDualCcdX3D && t96x128.IsSymmetricX3D, "unequal large caches (96/128 MB): V-Cache everywhere, no pinning");
+Check(!CpuTopology.FromL3("overlap", 32, L3((96, 0x00FFFFFF), (32, 0xFFFF0000))).IsDualCcdX3D, "overlapping CCD masks: not dual-CCD X3D");
+Check(CpuTopology.FromL3("limited count", 8, L3((96, 0x0000FFFF), (32, 0xFFFF0000))).AllCoresMask == 0xFFFFFFFF, "all-cores mask comes from the cache topology, not the processor count");
 
 // 11. Engine with a fake process source (session, pinning, restore, PID reuse, journal)
 const ulong ALL = 0xFFFFFFFF, VC = 0x0000FFFF, FQ = 0xFFFF0000;
@@ -147,9 +153,10 @@ Check(eng.CurrentGame == "game.exe", "session started for game.exe");
 Check(src[10].Mask == FQ && src[10].Priority == System.Diagnostics.ProcessPriorityClass.BelowNormal, "chrome pinned to frequency CCD, priority lowered");
 Check(src[50].Mask == FQ, "spotify pinned");
 Check(src[31].Mask == ALL, "process started by the game is not touched");
-Check(src[40].Mask == ALL, "protected XboxPcAppCE not touched");
+Check(src[40].Mask == ALL && src[40].OpenCalls == 0, "protected XboxPcAppCE never opened");
+Check(src[31].OpenCalls == 0 && src[30].OpenCalls == 0, "game and its child never opened");
 Check(src[20].Mask == ALL && src[20].OpenCalls == 1, "denied Discord skipped");
-Check(journal.Exists && journal.Load().Count == 2, $"journal written with 2 entries ({journal.Load().Count})");
+Check(journal.Exists && JCount(journal) == 2, $"journal written with 2 entries ({JCount(journal)})");
 
 snapsBefore = src.SnapshotCalls;
 eng.Tick(ct);
@@ -165,20 +172,22 @@ var reused = src[10];
 // Remove an app from the list mid-session: it must still be restored at session end.
 var cfg2 = engCfg.Clone(); cfg2.BackgroundApps.Remove("spotify.exe"); eng.UpdateConfig(cfg2);
 eng.Tick(ct);
+Check(reused.Mask == FQ && eng.GetPinned().Any(p => p.Pid == 10 && p.OriginalMask == 0xF0),
+      "same-name process reusing a pinned PID gets a fresh decision (pinned, its own original recorded)");
 src.Remove(30);                              // game exits
 eng.Tick(ct);
 Check(eng.CurrentGame == null, "session ended when the game exited");
 Check(src[11].Mask == ALL, "inherited child restored to all cores");
 Check(src[50].Mask == 0x0000000F, "custom affinity restored exactly (app removed from list mid-session)");
 Check(src[50].Priority == System.Diagnostics.ProcessPriorityClass.Normal, "priority restored");
-Check(reused.Mask == 0xF0, "reused PID (new process, same name) not touched by restore");
+Check(reused.Mask == 0xF0, "reused-PID process restored to its OWN original, not its predecessor's");
 Check(!journal.Exists, "journal deleted after clean restore");
 
 // Crash recovery: engine A pins, "crashes" (no restore); engine B recovers from the journal.
 src.Add(30, 1, "Game", ALL);
 var engA = new PinningEngine(topo, engCfg, src, journal) { GameSettleDelay = TimeSpan.Zero };
 engA.Tick(ct);
-Check(reused.Mask == FQ && journal.Exists && journal.Load().Count == 3, $"engine A pinned 3 processes and wrote the journal ({journal.Load().Count})");
+Check(reused.Mask == FQ && journal.Exists && JCount(journal) == 3, $"engine A pinned 3 processes and wrote the journal ({JCount(journal)})");
 src.Remove(30);
 src[50].Mask = 0x000000FF;                   // user changed spotify manually after the crash -> leave it
 var engB = new PinningEngine(topo, engCfg, src, journal);
@@ -194,8 +203,99 @@ src.Add(70, 1, "chrome", FQ);                // same PID + name, but different s
 Check(new PinningEngine(topo, engCfg, src, journal).RecoverFromJournal() == 0 && src[70].Mask == FQ, "journal entry with a different start time is ignored");
 Directory.CreateDirectory(Path.GetDirectoryName(journalPath)!);
 File.WriteAllText(journalPath, "{ not json");
-Check(journal.Load().Count == 0 && !journal.Exists, "corrupt journal is discarded");
-try { Directory.Delete(Path.GetDirectoryName(journalPath)!, true); } catch { }
+Check(journal.Load(out _) == JournalReadStatus.Rejected && !journal.Exists, "corrupt journal is discarded");
+
+// 11b. Fixes from the independent review
+string tmpDir = Path.GetDirectoryName(journalPath)!;
+AppConfig chromeCfg = new() { Games = new() { "game.exe" }, BackgroundApps = new() { "chrome.exe", "xboxpcappce.exe", "discord.exe" } };
+chromeCfg.Normalize();
+
+// B1: emergency restore and recovery never open the game, its children or protected processes
+var srcB = new FakeSource();
+srcB.Add(30, 1, "Game", ALL); srcB.Add(31, 30, "chrome", FQ); srcB.Add(32, 31, "chrome", FQ);
+srcB.Add(10, 1, "chrome", FQ); srcB.Add(40, 1, "XboxPcAppCE", FQ); srcB.Add(11, 1, "chrome", 0xF0);
+var jB = new PinJournal(Path.Combine(tmpDir, "b1.json"));
+new PinningEngine(topo, chromeCfg, srcB, jB).RestoreAllByName();
+Check(srcB[30].OpenCalls == 0 && srcB[31].OpenCalls == 0 && srcB[32].OpenCalls == 0 && srcB[40].OpenCalls == 0,
+      "emergency restore never opens the game, its child/grandchild or protected processes");
+Check(srcB[10].Mask == ALL && srcB[31].Mask == FQ && srcB[32].Mask == FQ, "emergency restore resets the listed app left on the frequency CCD; game tree untouched");
+Check(srcB[11].Mask == 0xF0, "emergency restore leaves a custom (non-frequency-CCD) affinity alone");
+jB.Save(new[] { new PinJournalEntry(31, srcB[31].Start, "chrome", ALL, false) });
+new PinningEngine(topo, chromeCfg, srcB, jB).RecoverFromJournal();
+Check(srcB[31].OpenCalls == 0 && srcB[31].Mask == FQ, "recovery never opens a process in the game's tree, even with a matching journal entry");
+
+// B2: PID reused between the snapshot and OpenProcess -> the replacement is not touched
+var srcR = new FakeSource();
+srcR.Add(30, 1, "Game", ALL); srcR.Add(10, 1, "chrome", ALL);
+srcR.ReplaceOnOpen = pid => pid == 10;
+var engR = new PinningEngine(topo, chromeCfg, srcR, null) { GameSettleDelay = TimeSpan.Zero };
+engR.Tick(ct);
+Check(srcR[10].Mask == ALL && engR.GetPinned().Count == 0, "process created after the snapshot under a listed PID is never changed");
+
+// M3: write-ahead - the journal lists a process before its affinity changes
+var srcW = new FakeSource();
+srcW.Add(30, 1, "Game", ALL); srcW.Add(10, 1, "chrome", ALL);
+var jW = new PinJournal(Path.Combine(tmpDir, "w.json"));
+bool coveredBeforeChange = false;
+srcW.OnSetAffinity = (pid, mask) =>
+{
+    if (pid == 10 && mask == FQ && jW.Load(out var es) == JournalReadStatus.Ok)
+        coveredBeforeChange = es.Any(e => e.Pid == 10 && e.OriginalMask == ALL);
+};
+new PinningEngine(topo, chromeCfg, srcW, jW) { GameSettleDelay = TimeSpan.Zero }.Tick(ct);
+Check(coveredBeforeChange && srcW[10].Mask == FQ, "journal covers a process before its affinity is changed");
+
+// M2: a failed restore keeps the process tracked and the journal on disk; a retry finishes the job
+var srcF = new FakeSource();
+srcF.Add(30, 1, "Game", ALL); srcF.Add(10, 1, "chrome", ALL);
+var jF = new PinJournal(Path.Combine(tmpDir, "f.json"));
+var engF = new PinningEngine(topo, chromeCfg, srcF, jF) { GameSettleDelay = TimeSpan.Zero };
+engF.Tick(ct);
+srcF[10].Deny = true; srcF.Remove(30);
+engF.Tick(ct);
+Check(srcF[10].Mask == FQ && jF.Exists && engF.GetPinned().Any(p => p.Pid == 10), "failed restore: still tracked, journal kept");
+srcF[10].Deny = false;
+engF.RestoreAll();
+Check(srcF[10].Mask == ALL && !jF.Exists && engF.GetPinned().Count == 0, "retried restore succeeds, only then is the journal deleted");
+
+// M6: a failed snapshot prunes nothing and does not end the session
+var srcS = new FakeSource();
+srcS.Add(30, 1, "Game", ALL); srcS.Add(10, 1, "chrome", ALL);
+var jS = new PinJournal(Path.Combine(tmpDir, "s.json"));
+var engS = new PinningEngine(topo, chromeCfg, srcS, jS) { GameSettleDelay = TimeSpan.Zero };
+engS.Tick(ct);
+srcS.FailSnapshot = true;
+try { engS.Tick(ct); } catch { }
+srcS.FailSnapshot = false;
+Check(engS.CurrentGame != null && engS.GetPinned().Count == 1 && jS.Exists && srcS[10].Mask == FQ, "failed snapshot: nothing pruned, restored or ended");
+srcS.FailSnapshot = true;
+var jS2 = new PinJournal(Path.Combine(tmpDir, "s2.json"));
+jS2.Save(new[] { new PinJournalEntry(10, srcS[10].Start, "chrome", ALL, false) });
+new PinningEngine(topo, chromeCfg, srcS, jS2).RecoverFromJournal();
+Check(jS2.Exists, "recovery with a failed snapshot keeps the journal");
+srcS.FailSnapshot = false;
+
+// M7: a denied PID reused by a new, accessible instance gets a fresh decision
+var srcD = new FakeSource();
+srcD.Add(30, 1, "Game", ALL); srcD.Add(20, 1, "Discord", ALL, deny: true);
+var engD = new PinningEngine(topo, chromeCfg, srcD, null) { GameSettleDelay = TimeSpan.Zero };
+engD.Tick(ct);
+srcD.Remove(20); srcD.Add(20, 1, "Discord", ALL);
+engD.Tick(ct);
+Check(srcD[20].Mask == FQ, "denied PID reused by a new instance is pinned on the next tick");
+
+// M1: recovery needs a confirmed dual-CCD X3D topology and valid masks
+var srcU = new FakeSource();
+srcU.Add(10, 1, "chrome", FQ);
+var jU = new PinJournal(Path.Combine(tmpDir, "u.json"));
+jU.Save(new[] { new PinJournalEntry(10, srcU[10].Start, "chrome", 0xF, false) });
+Check(new PinningEngine(tIntel, chromeCfg, srcU, jU).RecoverFromJournal() == 0 && jU.Exists && srcU[10].Mask == FQ && srcU[10].OpenCalls == 0,
+      "unsupported topology: journal kept, nothing opened");
+jU.Save(new[] { new PinJournalEntry(10, srcU[10].Start, "chrome", 0x1_0000_0000UL, false) });
+new PinningEngine(topo, chromeCfg, srcU, jU).RecoverFromJournal();
+Check(srcU[10].Mask == FQ, "recorded mask outside this CPU is rejected, not broadened");
+
+try { Directory.Delete(tmpDir, true); } catch { }
 
 // 12. Driver health (parking) evaluator
 var t0 = new DateTime(2026, 12, 12, 20, 0, 0);
@@ -214,6 +314,11 @@ Check(ph.Status == DriverHealthStatus.Healthy, "recovers when parking resumes (s
 ph.StartSession(t0);
 for (int i = 0; i < 20; i++) ph.Add(t0.AddSeconds(20 + 2 * i), null);
 Check(ph.Status == DriverHealthStatus.Unknown, "no parking counter -> stays unknown");
+ph.StartSession(t0);
+for (int i = 0; i < 15; i++) ph.Add(t0.AddSeconds(20 + 2 * i), 5);
+Check(ph.Status == DriverHealthStatus.NotParking, "warning before readings stop");
+ph.Add(t0.AddSeconds(48 + 31), null);
+Check(ph.Status == DriverHealthStatus.Unknown, "verdict expires when readings stop for longer than the window");
 
 // 13. Frame analysis: 0.1% low, A/B comparison, graph downsampling, JSON round-trip
 lines = new() { "Application,ProcessID,SwapChainAddress,PresentMode,FrameTime,CPUBusy,GPUBusy,DisplayLatency" };
@@ -234,6 +339,10 @@ Check(cmp.First(r => r.Metric == "Average FPS").Verdict == "better", "A/B: +5% a
 Check(cmp.First(r => r.Metric == "1% low").Verdict == "same", "A/B: -0.5% is within noise -> same");
 Check(cmp.First(r => r.Metric == "CPU busy").Verdict == "better", "A/B: lower CPU busy is better");
 Check(FrameResults.Row("x", "ms", null, 1, false).Verdict == "n/a", "A/B: missing metric -> n/a");
+Check(FrameResults.Row("x", "fps", 100, 100.99, true).Verdict == "same", "A/B: +0.99% (displays as 1.0%) is still within noise");
+Check(FrameResults.Row("x", "fps", 100, 101.01, true).Verdict == "better", "A/B: +1.01% is better");
+Check(FrameResults.PresentModeChange(ra, rb) == null && FrameResults.PresentModeChange(ra, ra with { MainPresentMode = "Composed: Flip" }) != null,
+      "A/B: a present-mode change is flagged");
 string? jsonPath = FrameResults.Save(ra, csv);
 var back = jsonPath == null ? null : FrameResults.Load(jsonPath);
 Check(back != null && back.AvgFps == ra.AvgFps && back.MainPresentMode == "Hardware: Independent Flip" && back.ProtectionOn == false, "result JSON round-trip");
@@ -255,6 +364,24 @@ if (OperatingSystem.IsWindows())
     Check(snapSelf.ByPid(Environment.ProcessId)?.Name.Equals("CoreCheck", StringComparison.OrdinalIgnoreCase) == true,
           $"snapshot name without .exe: {snapSelf.ByPid(Environment.ProcessId)?.Name}");
     Check(WindowsProcessSource.Instance.Open(int.MaxValue - 3) == null, "exited/unknown PID -> null");
+    try { self.SetPriority(gotPrio); Check(self.GetPriority() == gotPrio, "SetPriorityClass (same class)"); } catch (Exception ex) { Check(false, "SetPriorityClass: " + ex.Message); }
+    Check(WindowsProcessSource.Instance.GetStartTime(Environment.ProcessId) == self.StartTime, "GetStartTime (query-only) matches the opened handle");
+    var taken = ProcessSnapshot.Take(WindowsProcessSource.Instance);
+    Check(taken.IsSameInstance(self) && taken.Count > 10, $"snapshot time is after this process started ({taken.Count} processes)");
+
+    bool elevated = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+        .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    if (elevated)
+    {
+        string sdir = Path.Combine(Path.GetTempPath(), $"x3d-secure-{Guid.NewGuid():N}");
+        var sj = new PinJournal(Path.Combine(sdir, "pinned.json"), secure: true);
+        Check(sj.Save(new[] { new PinJournalEntry(1234, 1, "chrome", 0xF, false) }), "secure journal: written (admin-only folder, protected file)");
+        Check(SecureFolder.IsTrustedFile(sj.FilePath), "secure journal: owned by Administrators, not writable by others");
+        Check(sj.Load(out var se) == JournalReadStatus.Ok && se.Count == 1, "secure journal: trusted on load");
+        Check(sj.Delete() && !sj.Exists, "secure journal: deleted");
+        try { Directory.Delete(sdir, true); } catch { }
+    }
+    else Console.WriteLine("SKIP  secure journal (not elevated)");
 }
 else Console.WriteLine("SKIP  live Windows process access (not Windows)");
 
@@ -275,25 +402,39 @@ sealed class FakeSource : IProcessSource
     private readonly Dictionary<int, FakeProc> _p = new();
     private long _clock = 1000;
     public int SnapshotCalls;
+    public bool FailSnapshot;
+    /// <summary>Simulates PID reuse between the snapshot and OpenProcess for the given PIDs.</summary>
+    public Func<int, bool>? ReplaceOnOpen;
+    public Action<int, ulong>? OnSetAffinity;
     public FakeProc this[int pid] => _p[pid];
     public void Add(int pid, int parent, string name, ulong mask, bool deny = false) =>
         _p[pid] = new FakeProc { Pid = pid, Parent = parent, Name = name, Mask = mask, Deny = deny, Start = ++_clock };
     public void Remove(int pid) => _p.Remove(pid);
-    public IReadOnlyList<ProcEntry> Snapshot() { SnapshotCalls++; return _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name)).ToList(); }
+    public long CurrentTime() => _clock;
+    public long? GetStartTime(int pid) => _p.TryGetValue(pid, out var x) ? x.Start : null;
+    public IReadOnlyList<ProcEntry> Snapshot()
+    {
+        SnapshotCalls++;
+        if (FailSnapshot) throw new System.ComponentModel.Win32Exception(5, "snapshot failed (test)");
+        return _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name)).ToList();
+    }
     public IProcessHandle? Open(int pid)
     {
         if (!_p.TryGetValue(pid, out var x)) return null;
+        if (ReplaceOnOpen?.Invoke(pid) == true)
+            _p[pid] = x = new FakeProc { Pid = pid, Parent = x.Parent, Name = x.Name, Mask = x.Mask, Start = ++_clock };
         x.OpenCalls++;
         if (x.Deny) throw new UnauthorizedAccessException("Access is denied.");
-        return new H(x);
+        return new H(x, this);
     }
     private sealed class H : IProcessHandle
     {
         private readonly FakeProc _x;
-        public H(FakeProc x) => _x = x;
+        private readonly FakeSource _src;
+        public H(FakeProc x, FakeSource src) { _x = x; _src = src; }
         public long StartTime => _x.Start;
         public ulong GetAffinity() => _x.Mask;
-        public void SetAffinity(ulong mask) => _x.Mask = mask;
+        public void SetAffinity(ulong mask) { _src.OnSetAffinity?.Invoke(_x.Pid, mask); _x.Mask = mask; }
         public System.Diagnostics.ProcessPriorityClass GetPriority() => _x.Priority;
         public void SetPriority(System.Diagnostics.ProcessPriorityClass v) => _x.Priority = v;
         public void Dispose() { }

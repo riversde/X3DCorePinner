@@ -65,6 +65,22 @@
                             </Grid>
                         </Border>
 
+                        <!-- Crash recovery result (shown after a start that restored apps from the pin journal) -->
+                        <Border x:Name="RecoveryBanner" Style="{StaticResource Card}" Visibility="Collapsed"
+                                BorderBrush="{StaticResource InfoBrush}" BorderThickness="1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Restored after an unexpected exit" FontWeight="SemiBold" Foreground="{StaticResource InfoBrush}" />
+                                    <TextBlock x:Name="RecoveryBannerText" Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="Dismiss" VerticalAlignment="Center" Margin="12,0,0,0" Click="BtnDismissRecovery_Click" />
+                            </Grid>
+                        </Border>
+
                         <!-- V-Cache driver health (shown only when the frequency CCD is not parked during a game) -->
                         <Border x:Name="DriverBanner" Style="{StaticResource Card}" Visibility="Collapsed"
                                 BorderBrush="{StaticResource WarnBrush}" BorderThickness="1">

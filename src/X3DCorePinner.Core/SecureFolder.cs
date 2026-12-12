@@ -37,6 +37,11 @@ public static class SecureFolder
     public static string EnsureAdminOnly(string path)
     {
         var dir = Directory.CreateDirectory(path);
+        // A junction/symlink planted before first run would redirect the ACL change (and our
+        // files) somewhere else. Refuse it instead of following it.
+        dir.Refresh();
+        if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new UnauthorizedAccessException($"\"{dir.FullName}\" is a junction or symbolic link - refusing to use it.");
         var sec = new DirectorySecurity();
         sec.SetOwner(Admins);
         sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
@@ -99,6 +104,42 @@ public static class SecureFolder
         }
         reason = "";
         return true;
+    }
+
+    /// <summary>
+    /// True if a file is a regular file (not a link), owned by Administrators/SYSTEM/TrustedInstaller
+    /// and not writable by anyone else. Anything the elevated app acts on must pass this.
+    /// Returns false on any error (fail closed).
+    /// </summary>
+    public static bool IsTrustedFile(string path)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists || fi.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+            var owner = fi.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (owner == null || !(owner.Equals(Admins) || owner.Equals(LocalSystem) || owner.Equals(TrustedInstaller))) return false;
+            return !IsWritableByNonAdmins(path);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Give a file the admin-only security this app expects: owner Administrators, explicit
+    /// (non-inherited) Full Control for Administrators and SYSTEM, read for Users.
+    /// </summary>
+    public static void ProtectFile(string path)
+    {
+        var sec = new FileSecurity();
+        sec.SetOwner(Admins);
+        sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        sec.AddAccessRule(new FileSystemAccessRule(Admins, FileSystemRights.FullControl, AccessControlType.Allow));
+        sec.AddAccessRule(new FileSystemAccessRule(LocalSystem, FileSystemRights.FullControl, AccessControlType.Allow));
+        sec.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.Read, AccessControlType.Allow));
+        new FileInfo(path).SetAccessControl(sec);
     }
 
     public static string Sha256Of(string file)

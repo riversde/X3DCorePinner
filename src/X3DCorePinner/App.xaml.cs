@@ -29,6 +29,12 @@ namespace X3DCorePinner
         public CpuTopology Topology { get; private set; } = new CpuTopology();
         public PinningEngine Engine { get; private set; } = null!;
         public DriverHealthWatcher DriverHealth { get; private set; } = null!;
+
+        /// <summary>Set while an operation needs exclusive control of protection (Frame analysis A/B run).</summary>
+        public string? ExclusiveOperation { get; set; }
+
+        /// <summary>Result of crash recovery at this start, shown on the dashboard until dismissed (null = none).</summary>
+        public string? RecoveryMessage { get; set; }
         public TrayService Tray { get; private set; } = null!;
         public bool IsExiting => _exiting;
 
@@ -99,9 +105,23 @@ namespace X3DCorePinner
             int recovered = 0;
             try { recovered = Engine.RecoverFromJournal(); }
             catch (Exception ex) { Log.Error($"Crash recovery failed: {ex.Message}"); }
-            if (recovered > 0 && Config.Notifications)
-                Tray.Notify("Restored after an unexpected exit",
-                    $"{recovered} background app(s) left on the frequency CCD by the previous run were set back to their original cores.");
+            if (recovered > 0)
+            {
+                RecoveryMessage = $"The previous run did not exit cleanly. {recovered} background app(s) it had moved to the frequency CCD were set back to their original cores at {DateTime.Now:HH:mm}. Details are in the log.";
+                if (Config.Notifications)
+                {
+                    // Show it once the tray icon is registered and the message loop runs - a balloon
+                    // requested during startup can be dropped by the shell.
+                    var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                    timer.Tick += (_, _) =>
+                    {
+                        timer.Stop();
+                        Tray.Notify("Restored after an unexpected exit",
+                            $"{recovered} background app(s) left on the frequency CCD by the previous run were set back to their original cores.");
+                    };
+                    timer.Start();
+                }
+            }
 
             // ---- autostart task follows the exe if the portable folder was moved
             try
@@ -175,6 +195,11 @@ namespace X3DCorePinner
         public void ToggleProtection()
         {
             if (Engine.State == EngineState.Unsupported) return;
+            if (ExclusiveOperation != null)
+            {
+                Tray.Notify(AppInfo.ProductName, $"{ExclusiveOperation} is running and controls protection right now. Wait for it to finish.");
+                return;
+            }
             if (Engine.IsRunning)
             {
                 Engine.Stop();
@@ -216,7 +241,9 @@ namespace X3DCorePinner
 
         private void OnDriverHealthChanged(DriverHealthStatus st)
         {
-            if (st == DriverHealthStatus.NotParking && !_healthNotified && Config.Notifications)
+            // Ignore a verdict that arrives after the session ended or the status moved on.
+            bool current = Engine.State == EngineState.Protecting && DriverHealth.Status == st;
+            if (current && st == DriverHealthStatus.NotParking && !_healthNotified && Config.Notifications)
             {
                 _healthNotified = true; // once per session - parking can flap while alt-tabbing
                 Tray.Notify("V-Cache driver check",
