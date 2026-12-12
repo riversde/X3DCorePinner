@@ -887,6 +887,20 @@ namespace X3DCorePinner
             }
         }
 
+        /// <summary>CI smoke test: select every tab so its content and templates are built, then return to the Dashboard.</summary>
+        internal async Task SmokeVisitAllTabsAsync()
+        {
+            for (int i = 0; i < Nav.Items.Count; i++)
+            {
+                Nav.SelectedIndex = i;
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                UpdateLayout();
+                Log.Info($"SMOKE: tab {i} ({(Nav.Items[i] as TabItem)?.Header}) loaded.");
+            }
+            Nav.SelectedIndex = 0;
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+
         // =================================================================== v1.3 features
 
         private IReadOnlyList<GameSuggestion> _suggestions = Array.Empty<GameSuggestion>();

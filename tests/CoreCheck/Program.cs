@@ -1145,6 +1145,36 @@ sVg.AfterSnapshot = null;
 Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.OrdinalIgnoreCase) && sVg[10].Mask == 0xF,
       "V-gen: an event admitted in game A never writes in game B's session");
 
+
+// UI resources: string keys must never shadow theme keys (styles, brushes). A string merged into
+// Application.Resources under a Style's key makes {StaticResource X} resolve to the string and the
+// window fails to load ("Set property ... Style threw an exception", 1.3.0 test build).
+{
+    string? root = AppContext.BaseDirectory;
+    while (root != null && !File.Exists(Path.Combine(root, "X3DCorePinner.sln"))) root = Path.GetDirectoryName(root);
+    if (root == null) Console.WriteLine("SKIP  UI resource key check (source tree not found)");
+    else
+    {
+        string ui = Path.Combine(root, "src", "X3DCorePinner");
+        static HashSet<string> Keys(string file) =>
+            System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), "x:Key=\"([^\"]+)\"")
+                .Select(m => m.Groups[1].Value).ToHashSet();
+        var en = Keys(Path.Combine(ui, "Resources", "Strings.en.xaml"));
+        var es = Keys(Path.Combine(ui, "Resources", "Strings.es.xaml"));
+        var other = Directory.EnumerateFiles(ui, "*.xaml", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.Combine("Resources", "Strings.")) && !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
+                        && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
+            .SelectMany(Keys).ToHashSet();
+        var clash = en.Union(es).Intersect(other).OrderBy(k => k).ToList();
+        Check(clash.Count == 0, "UI: no string key shadows a theme/style key" + (clash.Count > 0 ? " (" + string.Join(", ", clash) + ")" : ""));
+        Check(en.SetEquals(es), $"UI: English and Spanish string keys match ({en.Count}/{es.Count})");
+        string mw = File.ReadAllText(Path.Combine(ui, "MainWindow.xaml"));
+        var dyn = System.Text.RegularExpressions.Regex.Matches(mw, @"\{DynamicResource ([A-Za-z0-9_]+)\}").Select(m => m.Groups[1].Value).Distinct().ToList();
+        var missing = dyn.Where(k => !en.Contains(k) && !other.Contains(k)).ToList();
+        Check(missing.Count == 0, "UI: every DynamicResource in MainWindow resolves" + (missing.Count > 0 ? " (" + string.Join(", ", missing) + ")" : ""));
+    }
+}
+
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
 return fails;
 

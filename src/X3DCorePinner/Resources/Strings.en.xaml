@@ -98,7 +98,7 @@
     <sys:String x:Key="Present_path">Present path</sys:String>
     <sys:String x:Key="Open_reports_folder">Open reports folder</sys:String>
     <sys:String x:Key="A_B_comparison_protection_off_A_vs_on_B">A/B comparison: protection off (A) vs on (B)</sys:String>
-    <sys:String x:Key="Metric">Metric</sys:String>
+    <sys:String x:Key="Lbl_Metric">Metric</sys:String>
     <sys:String x:Key="A_off">A (off)</sys:String>
     <sys:String x:Key="B_on">B (on)</sys:String>
     <sys:String x:Key="Change">Change</sys:String>

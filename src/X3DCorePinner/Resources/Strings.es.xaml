@@ -99,7 +99,7 @@
     <sys:String x:Key="Present_path">Ruta de presentación</sys:String>
     <sys:String x:Key="Open_reports_folder">Abrir carpeta de informes</sys:String>
     <sys:String x:Key="A_B_comparison_protection_off_A_vs_on_B">Comparación A/B: protección desactivada (A) vs activada (B)</sys:String>
-    <sys:String x:Key="Metric">Métrica</sys:String>
+    <sys:String x:Key="Lbl_Metric">Métrica</sys:String>
     <sys:String x:Key="A_off">A (desactivada)</sys:String>
     <sys:String x:Key="B_on">B (activada)</sys:String>
     <sys:String x:Key="Change">Cambio</sys:String>

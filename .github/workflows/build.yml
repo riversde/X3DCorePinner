@@ -32,6 +32,23 @@ jobs:
         shell: pwsh
         run: ./build.ps1 -RequireInstaller
 
+      # Start the packaged app, open every tab in English and Spanish, exit. Catches UI load
+      # failures (XAML / resource errors) that compile fine and pass the core self-tests.
+      # Runs after packaging, from the portable folder (its Data folder is not packaged).
+      - name: UI smoke test (en + es)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'dist/X3DCorePinner/X3DCorePinner.exe').Path
+          foreach ($lang in 'en', 'es') {
+            $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', "--ui-language=$lang" -PassThru
+            $null = $p.Handle   # keep the handle so ExitCode is available after exit
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "UI smoke test ($lang) timed out" }
+            Get-ChildItem 'dist/X3DCorePinner/Data/Logs' -Filter *.log -ErrorAction SilentlyContinue |
+              Get-Content | Select-String -Pattern 'SMOKE|UI error|Unhandled' | ForEach-Object { Write-Host $_.Line }
+            if ($p.ExitCode -ne 0) { throw "UI smoke test ($lang) failed: exit code $($p.ExitCode)" }
+            Write-Host "UI smoke test ($lang): OK"
+          }
+
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -28,6 +28,12 @@ namespace X3DCorePinner
         private Thread? _showListener;
         private global::X3DCorePinner.MainWindow? _window;
         private bool _exiting;
+
+        // CI smoke test (--smoke-test [--ui-language=en|es]): normal startup, open every tab, exit.
+        // Exit code 0 = the UI loaded; 3 = a UI exception occurred (logged, no dialog that could hang CI).
+        private bool _smoke;
+        private string? _smokeLanguage;
+        private volatile bool _smokeFailed;
         private bool _healthNotified;
 
         public static App Instance => (App)Current;
@@ -93,6 +99,9 @@ namespace X3DCorePinner
             _showListener = new Thread(ShowListenerLoop) { IsBackground = true, Name = "ShowListener" };
             _showListener.Start();
 
+            _smoke = e.Args.Any(a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase));
+            _smokeLanguage = e.Args.FirstOrDefault(a => a.StartsWith("--ui-language=", StringComparison.OrdinalIgnoreCase))
+                                   ?.Substring("--ui-language=".Length).Trim().ToLowerInvariant();
             DispatcherUnhandledException += OnDispatcherUnhandledException;
             AppDomain.CurrentDomain.UnhandledException += (_, args) =>
                 Log.Error($"Unhandled exception: {args.ExceptionObject}");
@@ -184,6 +193,14 @@ namespace X3DCorePinner
             // #17: opt-in update check - notify only, never downloads. Off by default.
             if (Config.CheckForUpdates) _ = CheckForUpdatesAsync();
 
+            if (_smoke)
+            {
+                // Scheduled BEFORE the window is created, so a crash in the constructor still ends the run.
+                Dispatcher.InvokeAsync(RunSmokeTestAsync, DispatcherPriority.ApplicationIdle);
+                ShowMainWindow();
+                return;
+            }
+
             bool startInTray = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
             if (startInTray)
             {
@@ -238,7 +255,7 @@ namespace X3DCorePinner
         {
             try
             {
-                string lang = (Config.UiLanguage ?? "auto").Trim().ToLowerInvariant();
+                string lang = (_smoke && !string.IsNullOrEmpty(_smokeLanguage) ? _smokeLanguage : Config.UiLanguage ?? "auto").Trim().ToLowerInvariant();
                 if (lang is not ("en" or "es"))
                 {
                     var culture = System.Globalization.CultureInfo.CurrentUICulture;
@@ -515,9 +532,35 @@ namespace X3DCorePinner
             _window?.RefreshAll();
         }
 
+        private async Task RunSmokeTestAsync()
+        {
+            try
+            {
+                await Task.Delay(1500);
+                if (_window == null) throw new InvalidOperationException("the main window was not created");
+                await _window.SmokeVisitAllTabsAsync();
+                await Task.Delay(500);
+            }
+            catch (Exception ex)
+            {
+                _smokeFailed = true;
+                Log.Error($"SMOKE: {ex}");
+            }
+            Log.Info(_smokeFailed ? "SMOKE FAIL" : "SMOKE OK");
+            int code = _smokeFailed ? 3 : 0;
+            ExitApp();
+            Shutdown(code);
+        }
+
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
             Log.Error($"UI error: {e.Exception}");
+            if (_smoke)
+            {
+                _smokeFailed = true;   // no dialog in CI: it would block the run
+                e.Handled = true;
+                return;
+            }
             MessageBox.Show(Ui.L("Msg_Unexpected_Error", e.Exception.Message),
                 AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
             e.Handled = true;
