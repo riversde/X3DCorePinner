@@ -18,7 +18,8 @@ public enum EngineState
 public sealed record SessionInfo(string Game, DateTime Started, int ProcessesPinned, TimeSpan Duration, int ProcessesRestored);
 
 /// <param name="StartTime">Process creation time (FILETIME, UTC); guards against PID reuse on restore.</param>
-public sealed record PinnedProcess(string Name, int Pid, ulong OriginalMask, bool PriorityLowered, DateTime PinnedAt, long StartTime = 0);
+/// <param name="PinnedAtTime">Source clock (FILETIME, UTC) just before the pin was applied; a child created later inherited the mask.</param>
+public sealed record PinnedProcess(string Name, int Pid, ulong OriginalMask, bool PriorityLowered, DateTime PinnedAt, long StartTime = 0, long PinnedAtTime = 0);
 
 /// <summary>
 /// Watches for configured games. While one runs, every configured background app is
@@ -122,7 +123,7 @@ public sealed class PinningEngine : IDisposable
     // The journal on disk is ours to delete only after we wrote it or finished recovering it.
     private bool _journalOwned;
     // A previous run's journal could not be read/checked yet - retried before we overwrite it.
-    private bool _recoveryPending;
+    private volatile bool _recoveryPending;
     // True between Start and Stop. Read without locks by the loop (Stop holds _life while it waits for the loop).
     private volatile bool _running;
     // Start() was called while the previous loop was still shutting down: start again once it ends.
@@ -191,6 +192,9 @@ public sealed class PinningEngine : IDisposable
         get { lock (_gate) return _pinned.Count + _unverified.Count; }
     }
 
+    /// <summary>A previous run's crash journal exists but could not be processed yet.</summary>
+    public bool HasUnresolvedJournal => _recoveryPending;
+
     public ulong TargetMask => _topology.FrequencyCcd?.Mask ?? 0;
 
     public IReadOnlyList<PinnedProcess> GetPinned()
@@ -198,9 +202,15 @@ public sealed class PinningEngine : IDisposable
         lock (_gate) return _pinned.Values.OrderBy(p => p.Name).ThenBy(p => p.Pid).ToList();
     }
 
+    /// <summary>
+    /// Publish a new configuration. Waits for any pin/restore/recovery in progress, so once this
+    /// returns no process is changed under the old Games list (a newly listed game is excluded
+    /// from every later write).
+    /// </summary>
     public void UpdateConfig(AppConfig config)
     {
-        lock (_gate) _config = config;
+        lock (_mutation)
+            lock (_gate) _config = config;
     }
 
     // ---------------------------------------------------------------- lifecycle
@@ -322,17 +332,15 @@ public sealed class PinningEngine : IDisposable
         {
             // New session: give the game a moment to spawn, then pin (a second snapshot, by design).
             Log.Ok($"{game} detected.");
-            lock (_gate) _sessionGameTree.Clear();
-            GameTree(snap, remember: true); // launchers seen now stay excluded even if they exit during the wait
+            GameTree(snap); // launchers seen now stay excluded even if they exit during the wait
             if (GameSettleDelay > TimeSpan.Zero) token.WaitHandle.WaitOne(GameSettleDelay);
-            if (token.IsCancellationRequested) { lock (_gate) _sessionGameTree.Clear(); return; }
+            if (token.IsCancellationRequested) return;
 
             snap = TakeSnapshot();
             game = FindRunningGame(snap); // identity after the settle wait (a launcher may have handed over)
             if (game == null)
             {
                 Log.Info("The game closed before protection started.");
-                lock (_gate) _sessionGameTree.Clear();
                 return;
             }
 
@@ -369,9 +377,8 @@ public sealed class PinningEngine : IDisposable
             start = _sessionStart;
             total = _sessionPinnedTotal;
             _currentGame = null;
-            // The session is over: forget its remembered tree first. Processes in it were never
-            // pinned (they were excluded), and running listed games are still excluded as roots.
-            _sessionGameTree.Clear();
+            // The remembered game tree is NOT cleared here: a pause, emergency restore or A/B run
+            // does not end the game. GameTree() forgets it once no listed game is running.
         }
         int restored = RestoreAll();
         if (game != null)
@@ -395,7 +402,8 @@ public sealed class PinningEngine : IDisposable
 
     /// <summary>
     /// PIDs that must never be opened: every running listed game, everything it started, and
-    /// (during a session) everything seen in the game's tree earlier this session.
+    /// everything seen in a game's tree since a listed game started running - across pause,
+    /// resume, emergency restore and A/B runs. Forgotten only when no listed game is running.
     /// </summary>
     /// <remarks>
     /// The traversal is seeded with the running games AND every PID remembered from earlier in
@@ -403,22 +411,22 @@ public sealed class PinningEngine : IDisposable
     /// (its parent PID points at the remembered launcher). Limitation: a launcher that started
     /// and exited between two snapshots is never seen and cannot be reconstructed.
     /// </remarks>
-    private HashSet<int> GameTree(ProcessSnapshot snap, bool? remember = null)
+    private HashSet<int> GameTree(ProcessSnapshot snap)
     {
-        HashSet<string> games;
-        List<int> roots;
         lock (_gate)
         {
-            games = new HashSet<string>(_config.Games.Select(ProcessNames.StripExe), StringComparer.OrdinalIgnoreCase);
-            roots = _sessionGameTree.ToList();
+            var games = new HashSet<string>(_config.Games.Select(ProcessNames.StripExe), StringComparer.OrdinalIgnoreCase);
+            var running = games.SelectMany(snap.ByName).Select(e => e.Pid).ToList();
+            if (running.Count == 0)
+            {
+                // No game runs: the remembered tree belongs to a game that has exited.
+                _sessionGameTree.Clear();
+                return new HashSet<int>();
+            }
+            var tree = ProcessTree.Descendants(snap.ParentOf, running.Concat(_sessionGameTree));
+            _sessionGameTree.UnionWith(tree);
+            return tree;
         }
-        roots.AddRange(games.SelectMany(snap.ByName).Select(e => e.Pid));
-        var tree = roots.Count == 0 ? new HashSet<int>() : ProcessTree.Descendants(snap.ParentOf, roots);
-        lock (_gate)
-        {
-            if (remember ?? _currentGame != null) _sessionGameTree.UnionWith(tree);
-        }
-        return tree;
     }
 
     private bool IsListedGame(string name)
@@ -498,7 +506,7 @@ public sealed class PinningEngine : IDisposable
                         if (excluded.Contains(e.Pid)) continue;
                         lock (_gate)
                         {
-                            if (_pinned.ContainsKey(e.Pid) || _denied.ContainsKey(e.Pid)) continue;
+                            if (_pinned.ContainsKey(e.Pid) || _denied.ContainsKey(e.Pid) || _unverified.ContainsKey(e.Pid)) continue;
                         }
 
                         IProcessHandle? h = null;
@@ -508,7 +516,7 @@ public sealed class PinningEngine : IDisposable
                             if (h == null) continue;                              // exited since the snapshot
                             if (!snap.IsSameInstance(h)) { h.Dispose(); continue; } // PID reused after the snapshot
                             ulong current = h.GetAffinity();
-                            if (current == target && !IsInheritedPin(e, snap, planned.Select(x => x.Entry.Pid)))
+                            if (current == target && !IsInheritedPin(e, h.StartTime, snap))
                             {
                                 // Already exactly on the frequency CCD, and not because a parent we
                                 // pinned passed it on: someone set it on purpose. Leave it alone.
@@ -560,6 +568,7 @@ public sealed class PinningEngine : IDisposable
                 {
                     try
                     {
+                        long pinnedAt = _source.CurrentTime();
                         h.SetAffinity(target);
                         bool lowered = false;
                         if (lowerPrio)
@@ -571,7 +580,7 @@ public sealed class PinningEngine : IDisposable
                             }
                             catch { }
                         }
-                        lock (_gate) _pinned[e.Pid] = new PinnedProcess(e.Name, e.Pid, original, lowered, DateTime.Now, h.StartTime);
+                        lock (_gate) _pinned[e.Pid] = new PinnedProcess(e.Name, e.Pid, original, lowered, DateTime.Now, h.StartTime, pinnedAt);
                         newlyPinned++;
                         counts[e.Name] = counts.TryGetValue(e.Name, out int c) ? c + 1 : 1;
                     }
@@ -595,12 +604,18 @@ public sealed class PinningEngine : IDisposable
         }
     }
 
-    /// <summary>True if the process's parent is one this engine pinned (tracked or in the current plan).</summary>
-    private bool IsInheritedPin(ProcEntry e, ProcessSnapshot snap, IEnumerable<int> plannedPids)
+    /// <summary>
+    /// True only with evidence the target mask was inherited: the parent is a live process this
+    /// engine pinned, and the pin was applied before this process was created. A process that
+    /// already existed on the target mask is someone's deliberate choice and is left alone.
+    /// </summary>
+    private bool IsInheritedPin(ProcEntry e, long childStart, ProcessSnapshot snap)
     {
-        if (snap.ParentOf.TryGetValue(e.Pid, out int parent) is false) return false;
-        lock (_gate) if (_pinned.TryGetValue(parent, out var p) && IsSameLiveProcess(snap, parent, p.Name)) return true;
-        return plannedPids.Contains(parent);
+        if (!snap.ParentOf.TryGetValue(e.Pid, out int parent)) return false;
+        lock (_gate)
+            return _pinned.TryGetValue(parent, out var p)
+                   && IsSameLiveProcess(snap, parent, p.Name)
+                   && p.PinnedAtTime != 0 && childStart > p.PinnedAtTime;
     }
 
     private void Deny(ProcEntry e, long? startTime, Exception ex)
@@ -772,7 +787,7 @@ public sealed class PinningEngine : IDisposable
                     SaveJournal();
                     return 0;
                 }
-                HashSet<int> excluded = GameTree(snap, remember: false);
+                HashSet<int> excluded = GameTree(snap);
 
                 foreach (var info in pinned)
                 {
@@ -864,7 +879,7 @@ public sealed class PinningEngine : IDisposable
             _recoveryPending = false;
 
             lock (_gate) _journalOwned = true;
-            HashSet<int> excluded = GameTree(snap, remember: false);
+            HashSet<int> excluded = GameTree(snap);
             int restored = 0, dropped = 0;
             var retry = new List<PinJournalEntry>();
 
@@ -904,9 +919,16 @@ public sealed class PinningEngine : IDisposable
     {
         lock (_mutation)
         {
+            if (_recoveryPending) RecoverFromJournal();
             int exact = RestoreAll();
             ulong target = TargetMask;
             if (target == 0) return (exact, 0);
+            if (_recoveryPending)
+            {
+                // The sweep would reset apps to all cores before their exact originals are known.
+                Log.Warn($"Emergency restore: the crash journal from the previous run could not be processed yet, so only {exact} tracked process(es) were restored. Try again in a moment.");
+                return (exact, 0);
+            }
 
             ProcessSnapshot snap;
             try { snap = TakeSnapshot(); }
@@ -916,7 +938,7 @@ public sealed class PinningEngine : IDisposable
                 return (exact, 0);
             }
 
-            HashSet<int> excluded = GameTree(snap, remember: false);
+            HashSet<int> excluded = GameTree(snap);
             HashSet<int> tracked;
             List<string> apps;
             lock (_gate)

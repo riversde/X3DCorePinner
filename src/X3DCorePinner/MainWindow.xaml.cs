@@ -668,8 +668,8 @@ namespace X3DCorePinner
                     if (!stopped) throw new InvalidOperationException("Protection did not pause in time, so capture A would not be a clean 'off' measurement.");
                     await Task.Delay(TimeSpan.FromSeconds(3));
                 }
-                if (_app.Engine.PendingRestoreCount > 0)
-                    throw new InvalidOperationException($"{_app.Engine.PendingRestoreCount} app(s) could not be restored, so capture A would not be a clean 'off' measurement.");
+                if (_app.Engine.PendingRestoreCount > 0 || _app.Engine.HasUnresolvedJournal)
+                    throw new InvalidOperationException("Some apps could not be restored yet (or the crash journal is still being processed), so capture A would not be a clean 'off' measurement.");
                 string? CheckA() =>
                     _app.Engine.IsRunning || _app.Engine.IsActive ? "Protection was turned on during capture A, so A is not a clean 'off' measurement."
                     : _app.EmergencyGeneration != emergencyGen ? "An emergency restore ran during the A/B run."

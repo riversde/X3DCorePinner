@@ -427,6 +427,107 @@ gateT.Set();
 Check(WaitFor(() => engT.IsRunning && engT.State == EngineState.Protecting), "M5a: queued start runs after the stop finishes");
 engT.Stop();
 
+// ---- Round 3 (final review)
+var bgCfg = new AppConfig { Games = new() { "game.exe" }, BackgroundApps = new() { "chrome.exe", "discord.exe" } };
+bgCfg.Normalize();
+var bgCfgRev = new AppConfig { Games = new() { "game.exe" }, BackgroundApps = new() { "discord.exe", "chrome.exe" } };
+bgCfgRev.Normalize();
+
+// R3-1: a known game descendant stays excluded across pause/resume while the game runs
+var src31 = new FakeSource();
+src31.Add(30, 1, "Game", ALL); src31.Add(31, 30, "Launcher", ALL); src31.Add(32, 31, "chrome", 0xF);
+var eng31 = Eng(topo, chromeCfg, src31, null);
+eng31.Tick(ct);
+src31.Remove(31);
+eng31.Tick(ct);
+eng31.RestoreAll();                             // what pause does on its way out
+eng31.Tick(ct); eng31.Tick(ct);                 // what resume does
+Check(src31[32].AllOpens == 0 && src31[32].Mask == 0xF, "R3-1: game descendant (launcher exited) never opened across pause/resume");
+// ... and with the real loop: Stop() then Start()
+var src31b = new FakeSource();
+src31b.Add(30, 1, "Game", ALL); src31b.Add(31, 30, "Launcher", ALL); src31b.Add(32, 31, "chrome", 0xF);
+var eng31b = new PinningEngine(topo, chromeCfg, src31b, null) { GameSettleDelay = TimeSpan.Zero };
+eng31b.Start();
+Check(WaitFor(() => eng31b.State == EngineState.Protecting), "R3-1 setup: protecting");
+src31b.Remove(31);
+Thread.Sleep(2500);
+eng31b.Stop();
+eng31b.Start();
+Check(WaitFor(() => eng31b.State == EngineState.Protecting), "R3-1 setup: protecting again");
+Thread.Sleep(500);
+Check(src31b[32].AllOpens == 0 && src31b[32].Mask == 0xF, "R3-1: real Stop/Start - descendant still never opened");
+eng31b.Stop();
+// ... emergency restore while paused does not sweep it either
+src31b[32].Mask = FQ;
+eng31b.RestoreAllByName();
+Check(src31b[32].AllOpens == 0 && src31b[32].Mask == FQ, "R3-1: emergency restore while paused never opens the descendant");
+// ... and once the game exits the remembered tree is forgotten
+src31b.Remove(30);
+eng31b.RestoreAllByName();
+Check(src31b[32].Mask == ALL, "R3-1: after the game exits, the former descendant is an ordinary listed app again");
+
+// R3-2: a child already on the target mask before its parent's pin keeps its own mask, in both list orders
+foreach (var (cfg32, label) in new[] { (bgCfg, "chrome first"), (bgCfgRev, "discord first") })
+{
+    var s32 = new FakeSource();
+    s32.Add(30, 1, "Game", ALL); s32.Add(10, 1, "chrome", ALL); s32.Add(11, 10, "discord", FQ); s32.Add(12, 10, "chrome", FQ);
+    var j32 = new PinJournal(Path.Combine(tmpDir, $"r32-{label.Replace(' ', '-')}.json"));
+    var e32 = Eng(topo, cfg32, s32, j32);
+    e32.Tick(ct);
+    e32.Tick(ct); // second pass: the parent is now tracked, the child still predates its pin
+    bool notJournaled = j32.Load(out var es32) == JournalReadStatus.Ok && !es32.Any(x => x.Pid == 11 || x.Pid == 12);
+    s32.Remove(30); e32.Tick(ct);
+    Check(notJournaled && s32[11].Mask == FQ && s32[12].Mask == FQ && s32[10].Mask == ALL,
+          $"R3-2 ({label}): pre-existing child masks (other name and same name) untouched and not journaled");
+}
+
+// R3-3: a game added while a pin pass is running is never written after UpdateConfig returns
+var s33 = new FakeSource();
+s33.Add(30, 1, "Game", ALL); s33.Add(10, 1, "chrome", 0xF); s33.Add(11, 1, "discord", 0xF0);
+var hold = new ManualResetEventSlim(false); var held = new ManualResetEventSlim(false);
+bool discordWrittenAfter = false; bool accepted = false;
+s33.OnSetAffinity = (pid, mask) =>
+{
+    if (pid == 10 && !held.IsSet) { held.Set(); hold.Wait(2000); }
+    if (pid == 11 && Volatile.Read(ref accepted)) discordWrittenAfter = true;
+};
+var e33 = Eng(topo, bgCfg, s33, null);
+var tickTask = Task.Run(() => e33.Tick(ct));
+held.Wait(2000);
+var cfg33 = bgCfg.Clone(); cfg33.Games.Add("discord.exe"); cfg33.Normalize();
+var upd = Task.Run(() => { e33.UpdateConfig(cfg33); Volatile.Write(ref accepted, true); });
+Thread.Sleep(200);
+Check(!upd.IsCompleted, "R3-3: UpdateConfig waits for the pin pass in progress");
+hold.Set();
+Task.WaitAll(tickTask, upd);
+e33.Tick(ct); e33.RestoreAllByName();
+Check(!discordWrittenAfter, "R3-3: no write to the newly listed game after the configuration was accepted");
+
+// F1: emergency sweep does not run before a pending crash journal is processed
+var sF1 = new FakeSource();
+sF1.Add(10, 1, "chrome", FQ);
+var jF1 = new PinJournal(Path.Combine(tmpDir, "f1.json"));
+jF1.Save(new[] { new PinJournalEntry(10, sF1[10].Start, "chrome", 0xF, false) });
+var eF1 = new PinningEngine(topo, chromeCfg, sF1, jF1);
+sF1.FailSnapshot = true; eF1.RecoverFromJournal(); 
+Check(eF1.HasUnresolvedJournal, "F1: unresolved journal is visible");
+eF1.RestoreAllByName();
+Check(sF1[10].Mask == FQ && jF1.Exists, "F1: no sweep while the journal is unresolved");
+sF1.FailSnapshot = false;
+eF1.RestoreAllByName();
+Check(sF1[10].Mask == 0xF && !jF1.Exists && !eF1.HasUnresolvedJournal, "F1: next emergency restore recovers the exact original first");
+
+// F2: a PID with an unresolved recovery entry is not planned again (one original per identity)
+var sF2 = new FakeSource();
+sF2.Add(30, 1, "Game", ALL); sF2.Add(10, 1, "chrome", FQ, deny: true);
+var jF2 = new PinJournal(Path.Combine(tmpDir, "f2.json"));
+jF2.Save(new[] { new PinJournalEntry(10, sF2[10].Start, "chrome", 0xF0, false) });
+var eF2 = Eng(topo, chromeCfg, sF2, jF2);
+eF2.RecoverFromJournal();
+sF2[10].Deny = false; sF2[10].Mask = 0xF;
+eF2.Tick(ct);
+Check(jF2.Load(out var esF2) == JournalReadStatus.Ok && esF2.Count(x => x.Pid == 10) == 1, "F2: one journal original per identity");
+
 try { Directory.Delete(tmpDir, true); } catch { }
 
 // 12. Driver health (parking) evaluator
