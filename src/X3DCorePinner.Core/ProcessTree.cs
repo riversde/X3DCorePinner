@@ -44,22 +44,33 @@ public static class ProcessTree
     public static Dictionary<int, int> SnapshotParents()
     {
         var map = new Dictionary<int, int>();
+        foreach (var e in SnapshotEntries()) map[e.Pid] = e.ParentPid;
+        return map;
+    }
+
+    /// <summary>
+    /// PID, parent PID and image name (without ".exe") of every running process, from a
+    /// single Toolhelp snapshot. Empty on failure.
+    /// </summary>
+    public static List<ProcEntry> SnapshotEntries()
+    {
+        var list = new List<ProcEntry>(512);
         IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap == IntPtr.Zero || snap == InvalidHandle) return map;
+        if (snap == IntPtr.Zero || snap == InvalidHandle) return list;
         try
         {
             var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
-            if (!Process32FirstW(snap, ref e)) return map;
+            if (!Process32FirstW(snap, ref e)) return list;
             do
             {
-                map[(int)e.th32ProcessID] = (int)e.th32ParentProcessID;
+                list.Add(new ProcEntry((int)e.th32ProcessID, (int)e.th32ParentProcessID, ProcessNames.StripExe(e.szExeFile)));
             } while (Process32NextW(snap, ref e));
         }
         finally
         {
             CloseHandle(snap);
         }
-        return map;
+        return list;
     }
 
     /// <summary>

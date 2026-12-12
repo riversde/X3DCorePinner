@@ -17,14 +17,15 @@ public enum EngineState
 
 public sealed record SessionInfo(string Game, DateTime Started, int ProcessesPinned, TimeSpan Duration, int ProcessesRestored);
 
-public sealed record PinnedProcess(string Name, int Pid, ulong OriginalMask, bool PriorityLowered, DateTime PinnedAt);
+/// <param name="StartTime">Process creation time (FILETIME, UTC); guards against PID reuse on restore.</param>
+public sealed record PinnedProcess(string Name, int Pid, ulong OriginalMask, bool PriorityLowered, DateTime PinnedAt, long StartTime = 0);
 
 /// <summary>
 /// Watches for configured games. While one runs, every configured background app is
 /// restricted to the Frequency CCD so the V-Cache CCD is left to the game. The game
 /// process itself, anti-cheat and core OS processes are never touched. Everything is
 /// restored to its original affinity when the game exits, the engine is paused, or
-/// the app closes.
+/// the app closes - and, through the pin journal, after a crash.
 /// </summary>
 public sealed class PinningEngine : IDisposable
 {
@@ -72,8 +73,7 @@ public sealed class PinningEngine : IDisposable
     public static bool IsProtected(string? processName)
     {
         if (string.IsNullOrWhiteSpace(processName)) return false;
-        string n = processName.Trim();
-        if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n[..^4];
+        string n = ProcessNames.StripExe(processName);
         if (ProtectedNames.Contains(n)) return true;
         foreach (var prefix in ProtectedPrefixes)
             if (n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
@@ -89,9 +89,14 @@ public sealed class PinningEngine : IDisposable
         current == 0 || current == target ? allCores : current;
 
     private readonly CpuTopology _topology;
+    private readonly IProcessSource _source;
+    private readonly PinJournal? _journal;
     private readonly object _gate = new();
-    private readonly Dictionary<string, PinnedProcess> _pinned = new();
-    private readonly HashSet<string> _deniedKeys = new();
+    private readonly object _journalGate = new();
+    // PID -> pinned process. PID reuse is handled by name check while live and by start time on restore.
+    private readonly Dictionary<int, PinnedProcess> _pinned = new();
+    // PID -> name of processes that could not be pinned (access denied etc.) - not retried while alive.
+    private readonly Dictionary<int, string> _denied = new();
     private readonly HashSet<string> _deniedNamesLogged = new(StringComparer.OrdinalIgnoreCase);
 
     private AppConfig _config;
@@ -106,12 +111,19 @@ public sealed class PinningEngine : IDisposable
     public event Action<SessionInfo>? SessionStarted;
     public event Action<SessionInfo>? SessionEnded;
 
-    public PinningEngine(CpuTopology topology, AppConfig config)
+    /// <param name="source">Process access; defaults to the real Windows implementation.</param>
+    /// <param name="journal">Crash-recovery journal; null disables it (the app passes <see cref="PinJournal.CreateDefault"/>).</param>
+    public PinningEngine(CpuTopology topology, AppConfig config, IProcessSource? source = null, PinJournal? journal = null)
     {
         _topology = topology;
         _config = config;
+        _source = source ?? WindowsProcessSource.Instance;
+        _journal = journal;
         _state = topology.IsDualCcdX3D ? EngineState.Paused : EngineState.Unsupported;
     }
+
+    /// <summary>Time given to a newly detected game to start its helpers before the first pin pass.</summary>
+    public TimeSpan GameSettleDelay { get; init; } = TimeSpan.FromSeconds(3);
 
     public EngineState State
     {
@@ -210,9 +222,13 @@ public sealed class PinningEngine : IDisposable
         }
     }
 
-    private void Tick(CancellationToken token)
+    private ProcessSnapshot TakeSnapshot() => new(_source.Snapshot());
+
+    /// <summary>One engine step: detect the game, start/extend/end the session. Internal for self-tests.</summary>
+    internal void Tick(CancellationToken token)
     {
-        string? game = FindRunningGame();
+        var snap = TakeSnapshot();
+        string? game = FindRunningGame(snap);
         string? active;
         lock (_gate) active = _currentGame;
 
@@ -220,8 +236,15 @@ public sealed class PinningEngine : IDisposable
         {
             // New session: give the game a moment to spawn, then pin.
             Log.Ok($"{game} detected.");
-            token.WaitHandle.WaitOne(TimeSpan.FromSeconds(3));
+            if (GameSettleDelay > TimeSpan.Zero) token.WaitHandle.WaitOne(GameSettleDelay);
             if (token.IsCancellationRequested) return;
+
+            snap = TakeSnapshot();
+            if (FindRunningGame(snap) == null)
+            {
+                Log.Info($"{game} closed before protection started.");
+                return;
+            }
 
             lock (_gate)
             {
@@ -229,14 +252,14 @@ public sealed class PinningEngine : IDisposable
                 _sessionStart = DateTime.Now;
                 _sessionPinnedTotal = 0;
             }
-            int pinned = PinPass();
+            int pinned = PinPass(snap);
             lock (_gate) _sessionPinnedTotal = pinned;
             SetState(EngineState.Protecting);
             SessionStarted?.Invoke(new SessionInfo(game, DateTime.Now, pinned, TimeSpan.Zero, 0));
         }
         else if (game != null)
         {
-            int added = PinPass();
+            int added = PinPass(snap);
             if (added > 0) lock (_gate) _sessionPinnedTotal += added;
         }
         else if (active != null)
@@ -270,38 +293,17 @@ public sealed class PinningEngine : IDisposable
 
     // ---------------------------------------------------------------- detection
 
-    private string? FindRunningGame()
+    private string? FindRunningGame(ProcessSnapshot snap)
     {
         List<string> games;
         lock (_gate) games = _config.Games.ToList();
-        foreach (var exe in games)
-        {
-            string name = Path.GetFileNameWithoutExtension(exe);
-            Process[] procs = Array.Empty<Process>();
-            try
-            {
-                procs = Process.GetProcessesByName(name);
-                if (procs.Length > 0) return exe;
-            }
-            catch { }
-            finally
-            {
-                foreach (var p in procs) p.Dispose();
-            }
-        }
-        return null;
+        return games.FirstOrDefault(snap.HasAny);
     }
 
     // ---------------------------------------------------------------- pinning
 
-    private static string KeyOf(Process p)
-    {
-        try { return $"{p.Id}:{p.StartTime.Ticks}"; }
-        catch { return $"{p.Id}:0"; }
-    }
-
     /// <summary>Pin every not-yet-pinned target process. Returns how many were newly pinned.</summary>
-    private int PinPass()
+    private int PinPass(ProcessSnapshot snap)
     {
         ulong target = TargetMask;
         if (target == 0) return 0;
@@ -312,22 +314,22 @@ public sealed class PinningEngine : IDisposable
         lock (_gate)
         {
             apps = _config.BackgroundApps.ToList();
-            games = new HashSet<string>(_config.Games.Select(Path.GetFileNameWithoutExtension)!, StringComparer.OrdinalIgnoreCase);
+            games = new HashSet<string>(_config.Games.Select(ProcessNames.StripExe), StringComparer.OrdinalIgnoreCase);
             lowerPriority = _config.LowerPriority;
         }
 
         int newlyPinned = 0;
-        var liveKeys = new HashSet<string>();
+        bool changed = false;
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         ulong allCores = _topology.AllCoresMask;
 
         // Everything the game started (helpers, crash handlers, the real game binary
-        // behind a launcher) is left alone. Toolhelp snapshot - no handles opened.
-        HashSet<int> gameTree = GameProcessTree(games);
+        // behind a launcher) is left alone. Same snapshot - no handles opened.
+        HashSet<int> gameTree = GameProcessTree(games, snap);
 
         foreach (var exe in apps)
         {
-            string name = Path.GetFileNameWithoutExtension(exe);
+            string name = ProcessNames.StripExe(exe);
             if (games.Contains(name)) continue;
             if (IsProtected(name))
             {
@@ -339,64 +341,70 @@ public sealed class PinningEngine : IDisposable
                 continue;
             }
 
-            Process[] procs;
-            try { procs = Process.GetProcessesByName(name); }
-            catch { continue; }
-
-            foreach (var p in procs)
+            foreach (var e in snap.ByName(name))
             {
-                using (p)
+                if (gameTree.Contains(e.Pid)) continue;
+                lock (_gate)
                 {
-                    string key = KeyOf(p);
-                    liveKeys.Add(key);
-                    if (gameTree.Contains(p.Id)) continue;
+                    if (_pinned.ContainsKey(e.Pid) || _denied.ContainsKey(e.Pid)) continue;
+                }
+
+                try
+                {
+                    using var h = _source.Open(e.Pid);
+                    if (h == null) continue; // exited since the snapshot
+
+                    ulong original = ResolveOriginalMask(h.GetAffinity(), target, allCores);
+                    h.SetAffinity(target);
+
+                    bool lowered = false;
+                    if (lowerPriority)
+                    {
+                        try
+                        {
+                            if (h.GetPriority() == ProcessPriorityClass.Normal)
+                            {
+                                h.SetPriority(ProcessPriorityClass.BelowNormal);
+                                lowered = true;
+                            }
+                        }
+                        catch { }
+                    }
+
+                    lock (_gate) _pinned[e.Pid] = new PinnedProcess(e.Name, e.Pid, original, lowered, DateTime.Now, h.StartTime);
+                    newlyPinned++;
+                    changed = true;
+                    counts[e.Name] = counts.TryGetValue(e.Name, out int c) ? c + 1 : 1;
+                }
+                catch (Exception ex)
+                {
                     lock (_gate)
                     {
-                        if (_pinned.ContainsKey(key) || _deniedKeys.Contains(key)) continue;
-                    }
-
-                    try
-                    {
-                        ulong original = ResolveOriginalMask((ulong)p.ProcessorAffinity.ToInt64(), target, allCores);
-                        p.ProcessorAffinity = new IntPtr(unchecked((long)target));
-
-                        bool lowered = false;
-                        if (lowerPriority)
-                        {
-                            try
-                            {
-                                if (p.PriorityClass == ProcessPriorityClass.Normal)
-                                {
-                                    p.PriorityClass = ProcessPriorityClass.BelowNormal;
-                                    lowered = true;
-                                }
-                            }
-                            catch { }
-                        }
-
-                        lock (_gate) _pinned[key] = new PinnedProcess(p.ProcessName, p.Id, original, lowered, DateTime.Now);
-                        newlyPinned++;
-                        counts[p.ProcessName] = counts.TryGetValue(p.ProcessName, out int c) ? c + 1 : 1;
-                    }
-                    catch (Exception ex)
-                    {
-                        lock (_gate)
-                        {
-                            _deniedKeys.Add(key);
-                            if (_deniedNamesLogged.Add(p.ProcessName))
-                                Log.Warn($"Skipped {p.ProcessName} (PID {p.Id}): {ex.Message}");
-                        }
+                        _denied[e.Pid] = e.Name;
+                        if (_deniedNamesLogged.Add(e.Name))
+                            Log.Warn($"Skipped {e.Name} (PID {e.Pid}): {ex.Message}");
                     }
                 }
             }
         }
 
-        // Forget processes that have exited.
+        // Forget processes that have exited (or whose PID now belongs to another program).
+        // An app removed from the list mid-session stays tracked and is restored at session end.
         lock (_gate)
         {
-            foreach (var dead in _pinned.Keys.Where(k => !liveKeys.Contains(k)).ToList()) _pinned.Remove(dead);
-            _deniedKeys.IntersectWith(liveKeys);
+            foreach (var (pid, info) in _pinned.ToList())
+            {
+                if (!IsSameLiveProcess(snap, pid, info.Name))
+                {
+                    _pinned.Remove(pid);
+                    changed = true;
+                }
+            }
+            foreach (var (pid, name) in _denied.ToList())
+                if (!IsSameLiveProcess(snap, pid, name)) _denied.Remove(pid);
         }
+
+        if (changed) SaveJournal();
 
         if (newlyPinned > 0)
             Log.Ok("Pinned to Frequency CCD: " + string.Join(", ", counts.Select(kv => $"{kv.Key} x{kv.Value}")));
@@ -404,64 +412,57 @@ public sealed class PinningEngine : IDisposable
         return newlyPinned;
     }
 
+    private static bool IsSameLiveProcess(ProcessSnapshot snap, int pid, string name) =>
+        snap.ByPid(pid) is { } e && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>PIDs of every running game process and everything those games started.</summary>
-    private static HashSet<int> GameProcessTree(HashSet<string> gameNames)
+    private static HashSet<int> GameProcessTree(HashSet<string> gameNames, ProcessSnapshot snap)
     {
-        var roots = new List<int>();
-        foreach (var g in gameNames)
-        {
-            Process[] procs = Array.Empty<Process>();
-            try
-            {
-                procs = Process.GetProcessesByName(g);
-                roots.AddRange(procs.Select(x => x.Id));
-            }
-            catch { }
-            finally
-            {
-                foreach (var x in procs) x.Dispose();
-            }
-        }
+        var roots = gameNames.SelectMany(snap.ByName).Select(e => e.Pid).ToList();
         if (roots.Count == 0) return new HashSet<int>();
-        try
-        {
-            return ProcessTree.Descendants(ProcessTree.SnapshotParents(), roots);
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"Could not read the game's process tree: {ex.Message}");
-            return new HashSet<int>(roots);
-        }
+        return ProcessTree.Descendants(snap.ParentOf, roots);
+    }
+
+    private void SaveJournal()
+    {
+        if (_journal == null) return;
+        List<PinJournalEntry> entries;
+        lock (_gate)
+            entries = _pinned.Values
+                .Select(p => new PinJournalEntry(p.Pid, p.StartTime, p.Name, p.OriginalMask, p.PriorityLowered))
+                .ToList();
+        lock (_journalGate) _journal.Save(entries);
     }
 
     /// <summary>Restore every process this engine pinned to its original affinity/priority.</summary>
     public int RestoreAll()
     {
-        List<KeyValuePair<string, PinnedProcess>> snapshot;
+        List<PinnedProcess> snapshot;
         lock (_gate)
         {
-            snapshot = _pinned.ToList();
+            snapshot = _pinned.Values.ToList();
             _pinned.Clear();
-            _deniedKeys.Clear();
+            _denied.Clear();
             _deniedNamesLogged.Clear();
         }
 
         int restored = 0;
         ulong all = _topology.AllCoresMask;
-        foreach (var (key, info) in snapshot)
+        foreach (var info in snapshot)
         {
             try
             {
-                using var p = Process.GetProcessById(info.Pid);
-                if (KeyOf(p) != key) continue; // PID reused by another process
+                using var h = _source.Open(info.Pid);
+                if (h == null) continue;                                       // exited
+                if (info.StartTime != 0 && h.StartTime != info.StartTime) continue; // PID reused by another process
                 ulong mask = info.OriginalMask != 0 ? info.OriginalMask : all;
-                p.ProcessorAffinity = new IntPtr(unchecked((long)mask));
+                h.SetAffinity(mask);
                 if (info.PriorityLowered)
                 {
                     try
                     {
-                        if (p.PriorityClass == ProcessPriorityClass.BelowNormal)
-                            p.PriorityClass = ProcessPriorityClass.Normal;
+                        if (h.GetPriority() == ProcessPriorityClass.BelowNormal)
+                            h.SetPriority(ProcessPriorityClass.Normal);
                     }
                     catch { }
                 }
@@ -469,15 +470,74 @@ public sealed class PinningEngine : IDisposable
             }
             catch
             {
-                // Process exited - nothing to restore.
+                // Process exited or cannot be opened any more - nothing to restore.
             }
         }
+        if (_journal != null) lock (_journalGate) _journal.Delete();
+        return restored;
+    }
+
+    /// <summary>
+    /// Crash recovery: restore every process listed in the pin journal left by a previous
+    /// run that did not exit cleanly. Call once at startup, before <see cref="Start"/>.
+    /// A process is restored only if PID, start time and name still match and it is still
+    /// limited to the frequency CCD (so later manual changes are respected).
+    /// </summary>
+    public int RecoverFromJournal()
+    {
+        if (_journal == null || !_journal.Exists) return 0;
+        IReadOnlyList<PinJournalEntry> entries;
+        lock (_journalGate) entries = _journal.Load();
+        if (entries.Count == 0) return 0;
+
+        Log.Warn($"Found a pin journal from a previous run that did not exit cleanly ({entries.Count} process(es)). Restoring.");
+        var snap = TakeSnapshot();
+        ulong all = _topology.AllCoresMask;
+        ulong target = TargetMask;
+        int restored = 0, skipped = 0;
+
+        foreach (var e in entries)
+        {
+            if (IsProtected(e.Name) || !IsSameLiveProcess(snap, e.Pid, e.Name)) { skipped++; continue; }
+            try
+            {
+                using var h = _source.Open(e.Pid);
+                if (h == null || h.StartTime != e.StartTime) { skipped++; continue; }
+                ulong current = h.GetAffinity();
+                if (target != 0 && current != target)
+                {
+                    Log.Info($"Recovery: {e.Name} (PID {e.Pid}) is no longer limited to the frequency CCD - left as is.");
+                    skipped++;
+                    continue;
+                }
+                ulong mask = e.OriginalMask & all;
+                h.SetAffinity(mask != 0 ? mask : all);
+                if (e.PriorityLowered)
+                {
+                    try
+                    {
+                        if (h.GetPriority() == ProcessPriorityClass.BelowNormal)
+                            h.SetPriority(ProcessPriorityClass.Normal);
+                    }
+                    catch { }
+                }
+                restored++;
+            }
+            catch (Exception ex)
+            {
+                skipped++;
+                Log.Warn($"Recovery: could not restore {e.Name} (PID {e.Pid}): {ex.Message}");
+            }
+        }
+
+        lock (_journalGate) _journal.Delete();
+        Log.Ok($"Recovery: restored {restored} process(es) from the previous run; {skipped} exited or changed since.");
         return restored;
     }
 
     /// <summary>
     /// Emergency restore: set every configured background app back to all cores, even if
-    /// this engine did not pin it (e.g. after a crash or an older script version).
+    /// this engine did not pin it (e.g. after a crash or an older version).
     /// </summary>
     public int RestoreAllByName()
     {
@@ -485,19 +545,21 @@ public sealed class PinningEngine : IDisposable
         List<string> apps;
         lock (_gate) apps = _config.BackgroundApps.ToList();
         ulong all = _topology.AllCoresMask;
+        var snap = TakeSnapshot();
         int n = 0;
         foreach (var exe in apps)
         {
-            string name = Path.GetFileNameWithoutExtension(exe);
-            if (IsProtected(name)) continue;
-            Process[] procs;
-            try { procs = Process.GetProcessesByName(name); } catch { continue; }
-            foreach (var p in procs)
+            if (IsProtected(exe)) continue;
+            foreach (var e in snap.ByName(exe))
             {
-                using (p)
+                try
                 {
-                    try { p.ProcessorAffinity = new IntPtr(unchecked((long)all)); n++; } catch { }
+                    using var h = _source.Open(e.Pid);
+                    if (h == null) continue;
+                    h.SetAffinity(all);
+                    n++;
                 }
+                catch { }
             }
         }
         Log.Ok($"Emergency restore: {n} process(es) set back to all cores.");

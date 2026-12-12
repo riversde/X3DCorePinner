@@ -78,8 +78,10 @@ public static class CommandLine
     private static void RestoreAll()
     {
         var topo = CpuTopology.Detect();
+        using var engine = new PinningEngine(topo, AppConfig.Load(), journal: PinJournal.CreateDefault());
+        // Exact originals first (crash journal), then everything listed back to all cores.
+        engine.RecoverFromJournal();
         if (!topo.IsDualCcdX3D) return;
-        using var engine = new PinningEngine(topo, AppConfig.Load());
         engine.RestoreAllByName();
     }
 

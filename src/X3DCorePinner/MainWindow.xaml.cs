@@ -29,6 +29,7 @@ namespace X3DCorePinner
         private bool _closeHintShown;
         private int _tickCount;
         private bool _faBusy;
+        private IReadOnlyList<double>? _faFrameTimes;
 
         public MainWindow()
         {
@@ -98,6 +99,11 @@ namespace X3DCorePinner
             }
         }
 
+        /// <summary>True if a process with this exe name runs (one Toolhelp snapshot, no handles).</summary>
+        private static bool IsRunning(ProcessSnapshot snap, string exe) => snap.HasAny(exe);
+
+        private static ProcessSnapshot TakeSnapshot() => new ProcessSnapshot(WindowsProcessSource.Instance.Snapshot());
+
         private static List<string> RunningExeNames()
         {
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -148,9 +154,9 @@ namespace X3DCorePinner
                     StatusDot.Fill = FindBrush("WarnBrush");
                     break;
                 default:
-                    StatusTitle.Text = "This CPU is not a dual-CCD X3D";
+                    StatusTitle.Text = topo.PinningNotNeeded ? "Pinning is not needed on this CPU" : "This CPU is not a dual-CCD X3D";
                     StatusDetail.Text = topo.Summary + " Diagnostics and frame analysis still work.";
-                    StatusPillText.Text = "Not supported";
+                    StatusPillText.Text = topo.PinningNotNeeded ? "Not needed" : "Not supported";
                     StatusDot.Fill = FindBrush("SubTextBrush");
                     break;
             }
@@ -159,9 +165,30 @@ namespace X3DCorePinner
             BtnToggle.IsEnabled = supported;
             BtnRestore.IsEnabled = supported;
             BtnToggle.Content = state == EngineState.Paused ? "Resume protection" : "Pause protection";
+            BtnFaAb.IsEnabled = supported && !_faBusy;
 
+            RefreshDriverBanner();
             RefreshSession();
             RefreshPinned();
+        }
+
+        /// <summary>Show the V-Cache driver warning only while protecting and the frequency CCD is not being parked.</summary>
+        private void RefreshDriverBanner()
+        {
+            var health = _app.DriverHealth;
+            bool show = _app.Engine.State == EngineState.Protecting && health.Status == DriverHealthStatus.NotParking;
+            DriverBanner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) return;
+            string parked = health.FrequencyParkedPct is double p ? $"{p:0}%" : "rarely";
+            DriverBannerText.Text =
+                $"While {_app.Engine.CurrentGame} runs, the frequency CCD is parked only {parked} of the time. AMD's driver normally parks it so the game " +
+                "stays on the V-Cache CCD. Check Diagnostics: Balanced power plan, Game Mode on, AMD 3D V-Cache driver running. Background apps are still being pinned.";
+        }
+
+        private void BtnOpenDiagnostics_Click(object sender, RoutedEventArgs e)
+        {
+            Nav.SelectedIndex = 3;
+            if (AuditList.Items.Count == 0) BtnAudit_Click(sender, e);
         }
 
         private void RefreshSession()
@@ -215,7 +242,11 @@ namespace X3DCorePinner
                 }
             }
             RefreshSession();
-            if (_tickCount % 3 == 0) RefreshPinned();
+            if (_tickCount % 3 == 0)
+            {
+                RefreshPinned();
+                RefreshDriverBanner();
+            }
         }
 
         // =================================================================== settings
@@ -424,7 +455,11 @@ namespace X3DCorePinner
             // SelectionChanged bubbles up from inner ListBoxes/DataGrids - only react to the nav itself.
             if (!IsLoaded || !ReferenceEquals(e.OriginalSource, Nav)) return;
             if (Nav.SelectedIndex is 1 or 2 && LstRunningGames.Items.Count == 0) RefreshRunning();
-            if (Nav.SelectedIndex == 4 && string.IsNullOrWhiteSpace(TxtFaGame.Text)) DetectGameForCapture();
+            if (Nav.SelectedIndex == 4)
+            {
+                if (string.IsNullOrWhiteSpace(TxtFaGame.Text)) DetectGameForCapture();
+                RefreshFaHistory();
+            }
         }
 
         // =================================================================== diagnostics
@@ -480,17 +515,9 @@ namespace X3DCorePinner
 
         private void DetectGameForCapture()
         {
-            foreach (var g in _app.Config.Games)
-            {
-                var procs = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(g));
-                bool running = procs.Length > 0;
-                foreach (var p in procs) p.Dispose();
-                if (running)
-                {
-                    TxtFaGame.Text = g;
-                    return;
-                }
-            }
+            var snap = TakeSnapshot();
+            var g = _app.Config.Games.FirstOrDefault(x => IsRunning(snap, x));
+            if (g != null) TxtFaGame.Text = g;
         }
 
         private void BtnFaDetect_Click(object sender, RoutedEventArgs e)
@@ -500,40 +527,68 @@ namespace X3DCorePinner
                 FaProgress.Text = "None of your listed games is running. Start the game, or type its exe name.";
         }
 
-        private async void BtnFaCapture_Click(object sender, RoutedEventArgs e)
+        /// <summary>Validate the game / seconds inputs. Returns false (with a message) if a capture cannot start.</summary>
+        private bool TryGetCaptureInputs(out string game, out int seconds)
         {
-            if (_faBusy) return;
-            string game = AppConfig.NormalizeExe(TxtFaGame.Text);
+            game = AppConfig.NormalizeExe(TxtFaGame.Text);
+            if (!int.TryParse(TxtFaSeconds.Text.Trim(), out seconds)) seconds = 60;
+            seconds = Math.Clamp(seconds, 10, 600);
+            TxtFaSeconds.Text = seconds.ToString();
             if (game.Length <= 4)
             {
                 FaProgress.Text = "Enter the game's exe name (for example cod.exe) or press Detect.";
-                return;
+                return false;
             }
-            if (!int.TryParse(TxtFaSeconds.Text.Trim(), out int seconds)) seconds = 60;
-            seconds = Math.Clamp(seconds, 10, 600);
-            TxtFaSeconds.Text = seconds.ToString();
-
-            var procs = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(game));
-            bool running = procs.Length > 0;
-            foreach (var p in procs) p.Dispose();
-            if (!running)
+            if (!IsRunning(TakeSnapshot(), game))
             {
                 FaProgress.Text = $"{game} is not running. Start the game and get into a match first.";
-                return;
+                return false;
             }
+            return true;
+        }
 
-            _faBusy = true;
-            BtnFaCapture.IsEnabled = false;
+        private void SetFaBusy(bool busy)
+        {
+            _faBusy = busy;
+            BtnFaCapture.IsEnabled = !busy;
+            BtnFaAb.IsEnabled = !busy && _app.Engine.State != EngineState.Unsupported;
+        }
+
+        /// <summary>One PresentMon capture + analysis; the result is saved as JSON next to the CSV.</summary>
+        private async Task<(FrameStats Stats, FrameResult Result, string Csv)> CaptureOnceAsync(
+            string game, int seconds, string label, bool? protectionOn, IProgress<string> progress)
+        {
+            string pm = await PresentMonService.EnsureAsync(progress, CancellationToken.None);
+            string csv = await PresentMonService.CaptureAsync(pm, game, seconds, progress, CancellationToken.None);
+            progress.Report("Analyzing...");
+            var stats = await Task.Run(() => PresentMonService.Analyze(csv));
+            var result = FrameResult.From(stats, game, label, protectionOn, csv, DateTime.Now);
+            FrameResults.Save(result, csv);
+            Log.Ok($"Frame analysis {game} [{label}]: avg {stats.AvgFps} FPS, 1% low {stats.OnePercentLowFps}, 0.1% low {stats.PointOneLowFps}, {stats.Bottleneck}");
+            return (stats, result, csv);
+        }
+
+        private bool? CurrentProtectionOn() => _app.Engine.State switch
+        {
+            EngineState.Protecting => true,
+            EngineState.Unsupported => null,
+            _ => false
+        };
+
+        private async void BtnFaCapture_Click(object sender, RoutedEventArgs e)
+        {
+            if (_faBusy) return;
+            if (!TryGetCaptureInputs(out string game, out int seconds)) return;
+
+            SetFaBusy(true);
             var progress = new Progress<string>(s => FaProgress.Text = s);
             try
             {
-                string pm = await PresentMonService.EnsureAsync(progress, CancellationToken.None);
-                string csv = await PresentMonService.CaptureAsync(pm, game, seconds, progress, CancellationToken.None);
-                FaProgress.Text = "Analyzing...";
-                var s = await Task.Run(() => PresentMonService.Analyze(csv));
-                ShowFrameStats(s);
-                FaProgress.Text = $"Done. {s.Frames:N0} frames analyzed. CSV saved to {csv}";
-                Log.Ok($"Frame analysis {game}: avg {s.AvgFps} FPS, 1% low {s.OnePercentLowFps}, {s.Bottleneck}");
+                bool? on = CurrentProtectionOn();
+                string label = on switch { true => "Protection on", false => "Protection off", _ => "Capture" };
+                var (stats, _, csv) = await CaptureOnceAsync(game, seconds, label, on, progress);
+                ShowFrameStats(stats);
+                FaProgress.Text = $"Done. {stats.Frames:N0} frames analyzed. CSV and JSON saved to {csv}";
             }
             catch (Exception ex)
             {
@@ -542,9 +597,104 @@ namespace X3DCorePinner
             }
             finally
             {
-                _faBusy = false;
-                BtnFaCapture.IsEnabled = true;
+                SetFaBusy(false);
+                RefreshFaHistory();
             }
+        }
+
+        /// <summary>
+        /// A/B run: capture with protection paused (A), then with protection on (B), and compare.
+        /// The original protection state is always restored, also when a capture fails.
+        /// </summary>
+        private async void BtnFaAb_Click(object sender, RoutedEventArgs e)
+        {
+            if (_faBusy) return;
+            if (_app.Engine.State == EngineState.Unsupported)
+            {
+                FaProgress.Text = "A/B comparison needs a dual-CCD X3D CPU (protection cannot run on this CPU).";
+                return;
+            }
+            if (!TryGetCaptureInputs(out string game, out int seconds)) return;
+            if (!_app.Config.Games.Contains(game, StringComparer.OrdinalIgnoreCase))
+            {
+                FaProgress.Text = $"{game} is not in your Games list, so protection would not start for it. Add it on the Games page first.";
+                return;
+            }
+            var answer = MessageBox.Show(this,
+                $"A/B comparison for {game}:\n\n" +
+                $"  A: protection paused, {seconds} s capture\n" +
+                $"  B: protection on, {seconds} s capture\n\n" +
+                $"Total about {2 * seconds + 15} seconds. Go back to the game after pressing OK and play the same kind of scene for both captures " +
+                "(same map and mode). Protection is put back the way it was at the end.",
+                AppInfo.ProductName, MessageBoxButton.OKCancel, MessageBoxImage.Information);
+            if (answer != MessageBoxResult.OK) return;
+
+            bool wasRunning = _app.Engine.IsRunning;
+            SetFaBusy(true);
+            FaAbResults.Visibility = Visibility.Collapsed;
+            var progress = new Progress<string>(s => FaProgress.Text = s);
+            var stepA = new Progress<string>(s => FaProgress.Text = "A (protection off): " + s);
+            var stepB = new Progress<string>(s => FaProgress.Text = "B (protection on): " + s);
+            try
+            {
+                // ---- A: protection off
+                if (_app.Engine.IsRunning)
+                {
+                    FaProgress.Text = "A (protection off): pausing protection and restoring background apps...";
+                    await Task.Run(() => _app.Engine.Stop());
+                    await Task.Delay(TimeSpan.FromSeconds(3));
+                }
+                var a = await CaptureOnceAsync(game, seconds, "A: protection off", false, stepA);
+
+                // ---- B: protection on
+                FaProgress.Text = "B (protection on): starting protection...";
+                if (!_app.Engine.IsRunning) _app.Engine.Start();
+                var deadline = DateTime.UtcNow.AddSeconds(25);
+                while (_app.Engine.State != EngineState.Protecting && DateTime.UtcNow < deadline)
+                    await Task.Delay(500);
+                if (_app.Engine.State != EngineState.Protecting)
+                    throw new InvalidOperationException($"Protection did not start for {game}. Is the game still running?");
+                await Task.Delay(TimeSpan.FromSeconds(5)); // let pinned apps settle on the frequency CCD
+                var b = await CaptureOnceAsync(game, seconds, "B: protection on", true, stepB);
+
+                ShowFrameStats(b.Stats);
+                ShowComparison(a.Result, b.Result);
+                FaProgress.Text = "A/B comparison done. Both captures are saved in the reports folder.";
+            }
+            catch (Exception ex)
+            {
+                FaProgress.Text = "A/B comparison failed: " + ex.Message;
+                Log.Error($"A/B comparison failed: {ex}");
+            }
+            finally
+            {
+                // Put protection back exactly as the user had it.
+                try
+                {
+                    if (wasRunning && !_app.Engine.IsRunning) _app.Engine.Start();
+                    else if (!wasRunning && _app.Engine.IsRunning) await Task.Run(() => _app.Engine.Stop());
+                }
+                catch (Exception ex) { Log.Error($"Could not restore the protection state after A/B: {ex.Message}"); }
+                SetFaBusy(false);
+                RefreshAll();
+                RefreshFaHistory();
+            }
+        }
+
+        private void ShowComparison(FrameResult a, FrameResult b)
+        {
+            var rows = FrameResults.Compare(a, b).Select(r => new AbRow(r, FindBrush(r.Verdict switch
+            {
+                "better" => "OkBrush",
+                "worse" => "FailBrush",
+                _ => "SubTextBrush"
+            }))).ToList();
+            FaAbList.ItemsSource = rows;
+            string Pct(string metric) =>
+                rows.FirstOrDefault(r => r.Metric == metric)?.DeltaText ?? "n/a";
+            FaAbSummary.Text = $"{a.Game}: with protection on, average FPS {Pct("Average FPS")}, 1% low {Pct("1% low")}, 0.1% low {Pct("0.1% low")} " +
+                               $"(A {a.CapturedAt:HH:mm}, B {b.CapturedAt:HH:mm}).";
+            FaAbResults.Visibility = Visibility.Visible;
         }
 
         private void ShowFrameStats(FrameStats s)
@@ -552,6 +702,8 @@ namespace X3DCorePinner
             FaResults.Visibility = Visibility.Visible;
             FaFps.Text = s.AvgFps.ToString("0.0");
             FaLow.Text = s.OnePercentLowFps.ToString("0.0");
+            FaLow01.Text = s.PointOneLowFps > 0 ? s.PointOneLowFps.ToString("0.0") : "n/a";
+            FaLowsDef.Text = FrameStats.LowsDefinition;
             FaFrame.Text = $"{s.AvgFrameMs:0.00} ms";
             FaCpu.Text = s.AvgCpuBusyMs.HasValue ? $"{s.AvgCpuBusyMs:0.00} ms" : "n/a";
             FaGpu.Text = s.AvgGpuBusyMs.HasValue ? $"{s.AvgGpuBusyMs:0.00} ms" : "n/a";
@@ -559,6 +711,55 @@ namespace X3DCorePinner
             FaBottleneck.Text = s.Bottleneck;
             FaVerdict.Text = s.PresentVerdict;
             FaModes.Text = string.Join("   |   ", s.PresentModes.Select(m => $"{m.Mode}: {m.SharePct}%"));
+            _faFrameTimes = s.FrameTimesMs;
+            // Draw after layout so the canvas has its real width.
+            Dispatcher.InvokeAsync(DrawFrameGraph, DispatcherPriority.Loaded);
+        }
+
+        private void FaGraph_SizeChanged(object sender, SizeChangedEventArgs e) => DrawFrameGraph();
+
+        /// <summary>Frame-time line graph: worst frame per pixel column, average line, y-axis capped so one hitch does not flatten the rest.</summary>
+        private void DrawFrameGraph()
+        {
+            FaGraph.Children.Clear();
+            var frames = _faFrameTimes;
+            double w = FaGraph.ActualWidth, h = FaGraph.ActualHeight;
+            if (frames == null || frames.Count < 2 || w < 20 || h < 20)
+            {
+                FaGraphCaption.Text = "";
+                return;
+            }
+
+            var pts = FrameResults.DownsampleMax(frames, Math.Max(2, (int)w));
+            double avg = frames.Average();
+            var sorted = frames.OrderBy(v => v).ToList();
+            double p999 = PresentMonService.Percentile(sorted, 0.999);
+            double max = sorted[^1];
+            double yMax = Math.Max(avg * 2, p999 * 1.25);   // spikes above this are drawn at the top edge
+            double Y(double ms) => h - 4 - Math.Min(ms, yMax) / yMax * (h - 8);
+
+            var line = new System.Windows.Shapes.Polyline { Stroke = FindBrush("AccentBrush"), StrokeThickness = 1.2 };
+            for (int i = 0; i < pts.Count; i++)
+                line.Points.Add(new Point(i * (w - 1) / Math.Max(1, pts.Count - 1), Y(pts[i])));
+            FaGraph.Children.Add(line);
+
+            var avgLine = new System.Windows.Shapes.Line
+            {
+                X1 = 0, X2 = w, Y1 = Y(avg), Y2 = Y(avg),
+                Stroke = FindBrush("OkBrush"), StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 4, 4 }
+            };
+            FaGraph.Children.Add(avgLine);
+
+            FaGraphCaption.Text = $"{frames.Count:N0} frames  |  average {avg:0.00} ms (dashed)  |  worst {max:0.0} ms  |  scale 0-{yMax:0.0} ms" +
+                                  (max > yMax ? "  |  taller spikes are clipped at the top" : "");
+        }
+
+        private void RefreshFaHistory()
+        {
+            var recent = FrameResults.LoadRecent(AppInfo.ReportsDir, 10);
+            FaHistory.ItemsSource = recent.Select(r =>
+                $"{r.CapturedAt:yyyy-MM-dd HH:mm}  {r.Game,-24} {r.Label,-20} {r.AvgFps,7:0.0} avg  {r.OnePercentLowFps,7:0.0} 1%  {r.PointOneLowFps,7:0.0} 0.1%").ToList();
+            FaHistoryEmpty.Visibility = recent.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void BtnOpenReports_Click(object sender, RoutedEventArgs e) => OpenFolder(AppInfo.ReportsDir);
@@ -678,6 +879,29 @@ namespace X3DCorePinner
         public string OriginalMaskHex { get; }
         public string PriorityLowered { get; }
         public string PinnedAtText { get; }
+    }
+
+    /// <summary>One row of the A/B comparison table.</summary>
+    public sealed class AbRow
+    {
+        public AbRow(FrameDelta d, Brush brush)
+        {
+            Metric = d.Metric;
+            string fmt = d.Unit == "fps" ? "0.0" : "0.00";
+            AText = d.A is double a ? $"{a.ToString(fmt)} {d.Unit}" : "n/a";
+            BText = d.B is double b ? $"{b.ToString(fmt)} {d.Unit}" : "n/a";
+            DeltaText = d.DeltaPct is double p ? $"{(p >= 0 ? "+" : "")}{p:0.0}%"
+                      : d.Delta is double dd ? $"{(dd >= 0 ? "+" : "")}{dd.ToString(fmt)} {d.Unit}" : "n/a";
+            Verdict = d.Verdict;
+            Brush = brush;
+        }
+
+        public string Metric { get; }
+        public string AText { get; }
+        public string BText { get; }
+        public string DeltaText { get; }
+        public string Verdict { get; }
+        public Brush Brush { get; }
     }
 
     public sealed class AuditRow

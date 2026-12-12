@@ -86,8 +86,213 @@ var parents = new Dictionary<int, int>
 var tree = ProcessTree.Descendants(parents, new[] { 100 });
 Check(tree.SetEquals(new[] { 100, 101, 102, 103 }), "game tree: " + string.Join(",", tree.OrderBy(x => x)));
 Check(ProcessTree.Descendants(parents, Array.Empty<int>()).Count == 0, "no game -> empty tree");
-var live = ProcessTree.SnapshotParents();
-Check(live.ContainsKey(Environment.ProcessId), $"live Toolhelp snapshot has this process ({live.Count} processes)");
+if (OperatingSystem.IsWindows())
+{
+    var live = ProcessTree.SnapshotParents();
+    Check(live.ContainsKey(Environment.ProcessId), $"live Toolhelp snapshot has this process ({live.Count} processes)");
+}
+else Console.WriteLine("SKIP  live Toolhelp snapshot (not Windows)");
+
+// ===================================================================== v1.2
+
+// 10. Topology classification (pure, synthetic L3 layouts)
+static List<(int, ushort, ulong)> L3(params (int mb, ulong mask)[] d) => d.Select(x => (x.mb, (ushort)0, x.mask)).ToList();
+var t9950x3d = CpuTopology.FromL3("9950X3D", 32, L3((96, 0x0000FFFF), (32, 0xFFFF0000), (96, 0x0000FFFF)));
+Check(t9950x3d.IsDualCcdX3D && !t9950x3d.IsSymmetricX3D && !t9950x3d.PinningNotNeeded, "9950X3D: dual-CCD X3D");
+Check(t9950x3d.VCacheCcd!.Mask == 0x0000FFFF && t9950x3d.FrequencyCcd!.Mask == 0xFFFF0000, "9950X3D: V-Cache CCD0, frequency CCD1 (duplicate L3 record ignored)");
+Check(t9950x3d.Ccds[0].Label == "V-Cache CCD" && t9950x3d.Ccds[1].Label == "Frequency CCD", $"9950X3D labels: {t9950x3d.Ccds[0].Label} / {t9950x3d.Ccds[1].Label}");
+var tFreqFirst = CpuTopology.FromL3("7900X3D", 24, L3((32, 0x000FFF), (96, 0xFFF000)));
+Check(tFreqFirst.IsDualCcdX3D && tFreqFirst.VCacheCcd!.Mask == 0xFFF000, "V-Cache on CCD1 detected by size, not position");
+var t9800x3d = CpuTopology.FromL3("9800X3D", 16, L3((96, 0xFFFF)));
+Check(t9800x3d.IsSingleCcdX3D && t9800x3d.PinningNotNeeded && !t9800x3d.IsDualCcdX3D && t9800x3d.Ccds[0].Label == "V-Cache CCD", "9800X3D: single-CCD X3D");
+var tSym = CpuTopology.FromL3("Symmetric X3D", 32, L3((96, 0x0000FFFF), (96, 0xFFFF0000)));
+Check(tSym.IsSymmetricX3D && tSym.PinningNotNeeded && !tSym.IsDualCcdX3D, "V-Cache on both CCDs: symmetric, pinning not needed");
+Check(tSym.Summary.Contains("V-Cache on all 2 CCDs") && !tSym.Summary.Contains("not a dual-CCD"), "symmetric summary: " + tSym.Summary);
+Check(tSym.Ccds.All(c => c.IsVCache && !c.IsFrequency), "symmetric: both CCDs labelled V-Cache");
+var t9950x = CpuTopology.FromL3("9950X", 32, L3((32, 0x0000FFFF), (32, 0xFFFF0000)));
+Check(!t9950x.IsDualCcdX3D && !t9950x.PinningNotNeeded && t9950x.Ccds[1].Label == "CCD 1", "9950X (no V-Cache): unsupported, neutral labels");
+Check(t9950x.Summary.Contains("not a dual-CCD X3D"), "9950X summary");
+var tIntel = CpuTopology.FromL3("Intel", 24, L3((36, 0xFFFFFF)));
+Check(!tIntel.IsDualCcdX3D && !tIntel.PinningNotNeeded, "single 36 MB L3: not X3D");
+
+// 11. Engine with a fake process source (session, pinning, restore, PID reuse, journal)
+const ulong ALL = 0xFFFFFFFF, VC = 0x0000FFFF, FQ = 0xFFFF0000;
+var topo = CpuTopology.FromL3("9950X3D", 32, L3((96, VC), (32, FQ)));
+string journalPath = Path.Combine(Path.GetTempPath(), $"x3d-corecheck-{Guid.NewGuid():N}", "pinned.json");
+var journal = new PinJournal(journalPath);
+var src = new FakeSource();
+src.Add(30, 1, "Game", ALL);                 // the game
+src.Add(31, 30, "chrome", ALL);              // started BY the game (e.g. embedded browser) -> never touched
+src.Add(10, 1, "chrome", ALL);               // browser
+src.Add(20, 1, "Discord", ALL, deny: true);  // cannot be opened -> skipped, logged once
+src.Add(40, 1, "XboxPcAppCE", ALL);          // protected -> ignored even if listed
+src.Add(50, 1, "spotify", 0x0000000F);       // user's custom affinity -> restored exactly
+var engCfg = new AppConfig
+{
+    Games = new() { "game.exe" },
+    BackgroundApps = new() { "chrome.exe", "discord.exe", "xboxpcappce.exe", "spotify.exe" },
+    LowerPriority = true
+};
+engCfg.Normalize();
+var eng = new PinningEngine(topo, engCfg, src, journal) { GameSettleDelay = TimeSpan.Zero };
+var ct = CancellationToken.None;
+
+src.Remove(30); eng.Tick(ct);
+Check(eng.GetPinned().Count == 0 && !journal.Exists, "no game -> nothing pinned, no journal");
+src.Add(30, 1, "Game", ALL);
+int snapsBefore = src.SnapshotCalls;
+eng.Tick(ct);
+Check(src.SnapshotCalls - snapsBefore == 2, $"new session uses 2 snapshots (detect + after settle), not one per name: {src.SnapshotCalls - snapsBefore}");
+Check(eng.CurrentGame == "game.exe", "session started for game.exe");
+Check(src[10].Mask == FQ && src[10].Priority == System.Diagnostics.ProcessPriorityClass.BelowNormal, "chrome pinned to frequency CCD, priority lowered");
+Check(src[50].Mask == FQ, "spotify pinned");
+Check(src[31].Mask == ALL, "process started by the game is not touched");
+Check(src[40].Mask == ALL, "protected XboxPcAppCE not touched");
+Check(src[20].Mask == ALL && src[20].OpenCalls == 1, "denied Discord skipped");
+Check(journal.Exists && journal.Load().Count == 2, $"journal written with 2 entries ({journal.Load().Count})");
+
+snapsBefore = src.SnapshotCalls;
+eng.Tick(ct);
+Check(src.SnapshotCalls - snapsBefore == 1, "steady-state tick takes exactly one snapshot");
+Check(src[20].OpenCalls == 1, "denied process not retried while alive");
+
+src.Add(11, 10, "chrome", FQ);               // child of a pinned chrome inherits the pinned mask
+eng.Tick(ct);
+Check(src[11].Mask == FQ && eng.GetPinned().Any(p => p.Pid == 11 && p.OriginalMask == ALL), "inherited pinned mask recorded as all cores");
+
+src.Remove(10); src.Add(10, 1, "chrome", 0xF0); // PID 10 reused by a NEW chrome (different start time, own mask)
+var reused = src[10];
+// Remove an app from the list mid-session: it must still be restored at session end.
+var cfg2 = engCfg.Clone(); cfg2.BackgroundApps.Remove("spotify.exe"); eng.UpdateConfig(cfg2);
+eng.Tick(ct);
+src.Remove(30);                              // game exits
+eng.Tick(ct);
+Check(eng.CurrentGame == null, "session ended when the game exited");
+Check(src[11].Mask == ALL, "inherited child restored to all cores");
+Check(src[50].Mask == 0x0000000F, "custom affinity restored exactly (app removed from list mid-session)");
+Check(src[50].Priority == System.Diagnostics.ProcessPriorityClass.Normal, "priority restored");
+Check(reused.Mask == 0xF0, "reused PID (new process, same name) not touched by restore");
+Check(!journal.Exists, "journal deleted after clean restore");
+
+// Crash recovery: engine A pins, "crashes" (no restore); engine B recovers from the journal.
+src.Add(30, 1, "Game", ALL);
+var engA = new PinningEngine(topo, engCfg, src, journal) { GameSettleDelay = TimeSpan.Zero };
+engA.Tick(ct);
+Check(reused.Mask == FQ && journal.Exists && journal.Load().Count == 3, $"engine A pinned 3 processes and wrote the journal ({journal.Load().Count})");
+src.Remove(30);
+src[50].Mask = 0x000000FF;                   // user changed spotify manually after the crash -> leave it
+var engB = new PinningEngine(topo, engCfg, src, journal);
+int recovered = engB.RecoverFromJournal();
+Check(reused.Mask == 0xF0 && src[11].Mask == ALL, "crash recovery restored original masks");
+Check(src[50].Mask == 0x000000FF, "crash recovery leaves processes changed since then alone");
+Check(recovered == 2 && !journal.Exists, $"recovery count {recovered}, journal consumed");
+Check(engB.RecoverFromJournal() == 0, "second recovery is a no-op");
+
+// Journal: PID reuse guard + corrupt file
+journal.Save(new[] { new PinJournalEntry(70, 999, "chrome", ALL, false) });
+src.Add(70, 1, "chrome", FQ);                // same PID + name, but different start time
+Check(new PinningEngine(topo, engCfg, src, journal).RecoverFromJournal() == 0 && src[70].Mask == FQ, "journal entry with a different start time is ignored");
+Directory.CreateDirectory(Path.GetDirectoryName(journalPath)!);
+File.WriteAllText(journalPath, "{ not json");
+Check(journal.Load().Count == 0 && !journal.Exists, "corrupt journal is discarded");
+try { Directory.Delete(Path.GetDirectoryName(journalPath)!, true); } catch { }
+
+// 12. Driver health (parking) evaluator
+var t0 = new DateTime(2026, 12, 12, 20, 0, 0);
+var ph = new ParkingHealthEvaluator();
+Check(ph.Add(t0, 0) == DriverHealthStatus.Unknown, "no session -> unknown");
+ph.StartSession(t0);
+for (int i = 0; i < 9; i++) ph.Add(t0.AddSeconds(2 * i), 0);
+Check(ph.Status == DriverHealthStatus.Unknown, "warm-up samples ignored");
+for (int i = 0; i < 15; i++) ph.Add(t0.AddSeconds(20 + 2 * i), 90);
+Check(ph.Status == DriverHealthStatus.Healthy, "frequency CCD parked -> healthy");
+ph.StartSession(t0);
+for (int i = 0; i < 15; i++) ph.Add(t0.AddSeconds(20 + 2 * i), i % 7 == 0 ? 80 : 5);
+Check(ph.Status == DriverHealthStatus.NotParking, "frequency CCD mostly unparked -> warning");
+for (int i = 0; i < 20; i++) ph.Add(t0.AddSeconds(60 + 2 * i), 95);
+Check(ph.Status == DriverHealthStatus.Healthy, "recovers when parking resumes (sliding window)");
+ph.StartSession(t0);
+for (int i = 0; i < 20; i++) ph.Add(t0.AddSeconds(20 + 2 * i), null);
+Check(ph.Status == DriverHealthStatus.Unknown, "no parking counter -> stays unknown");
+
+// 13. Frame analysis: 0.1% low, A/B comparison, graph downsampling, JSON round-trip
+lines = new() { "Application,ProcessID,SwapChainAddress,PresentMode,FrameTime,CPUBusy,GPUBusy,DisplayLatency" };
+for (int i = 0; i < 9980; i++) lines.Add("cod.exe,1,0x1,Hardware: Independent Flip,4.0,3.0,2.0,3.0");
+for (int i = 0; i < 15; i++) lines.Add("cod.exe,1,0x1,Hardware: Independent Flip,8.0,3.0,2.0,3.0");
+for (int i = 0; i < 5; i++) lines.Add("cod.exe,1,0x1,Hardware: Independent Flip,20.0,3.0,2.0,3.0");
+File.WriteAllLines(csv, lines);
+s = PresentMonService.Analyze(csv);
+Check(s.OnePercentLowFps == 250 && s.PointOneLowFps == 125, $"1% low {s.OnePercentLowFps}, 0.1% low {s.PointOneLowFps}");
+Check(s.FrameTimesMs != null && s.FrameTimesMs.Count == 10000, "frame times kept for the graph");
+var down = FrameResults.DownsampleMax(s.FrameTimesMs!, 100);
+Check(down.Count == 100 && down.Max() == 20.0, "downsampling keeps the worst spike");
+Check(FrameResults.DownsampleMax(new[] { 1.0, 2.0 }, 100).Count == 2, "short series not padded");
+var ra = FrameResult.From(s, "cod.exe", "A: protection off", false, csv, t0);
+var rb = ra with { Label = "B: protection on", ProtectionOn = true, AvgFps = ra.AvgFps * 1.05, OnePercentLowFps = ra.OnePercentLowFps * 0.995, AvgCpuBusyMs = 2.5 };
+var cmp = FrameResults.Compare(ra, rb);
+Check(cmp.First(r => r.Metric == "Average FPS").Verdict == "better", "A/B: +5% avg FPS is better");
+Check(cmp.First(r => r.Metric == "1% low").Verdict == "same", "A/B: -0.5% is within noise -> same");
+Check(cmp.First(r => r.Metric == "CPU busy").Verdict == "better", "A/B: lower CPU busy is better");
+Check(FrameResults.Row("x", "ms", null, 1, false).Verdict == "n/a", "A/B: missing metric -> n/a");
+string? jsonPath = FrameResults.Save(ra, csv);
+var back = jsonPath == null ? null : FrameResults.Load(jsonPath);
+Check(back != null && back.AvgFps == ra.AvgFps && back.MainPresentMode == "Hardware: Independent Flip" && back.ProtectionOn == false, "result JSON round-trip");
+try { if (jsonPath != null) File.Delete(jsonPath); File.Delete(csv); } catch { }
+
+// 14. Live Windows process access (own process only)
+if (OperatingSystem.IsWindows())
+{
+    using var self = WindowsProcessSource.Instance.Open(Environment.ProcessId);
+    Check(self != null && self.StartTime > 0, "OpenProcess + GetProcessTimes on own process");
+    ulong m = self!.GetAffinity();
+    Check(m != 0, $"GetProcessAffinityMask: 0x{m:X}");
+    try { self.SetAffinity(m); Check(true, "SetProcessAffinityMask (same mask)"); } catch (Exception ex) { Check(false, "SetProcessAffinityMask: " + ex.Message); }
+    Check(self.GetPriority() == System.Diagnostics.ProcessPriorityClass.Normal, "GetPriorityClass");
+    var snapSelf = new ProcessSnapshot(WindowsProcessSource.Instance.Snapshot());
+    Check(snapSelf.ByPid(Environment.ProcessId)?.Name.Equals("CoreCheck", StringComparison.OrdinalIgnoreCase) == true,
+          $"snapshot name without .exe: {snapSelf.ByPid(Environment.ProcessId)?.Name}");
+    Check(WindowsProcessSource.Instance.Open(int.MaxValue - 3) == null, "exited/unknown PID -> null");
+}
+else Console.WriteLine("SKIP  live Windows process access (not Windows)");
 
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
 return fails;
+
+// ---------------------------------------------------------------- fakes
+
+sealed class FakeProc
+{
+    public int Pid, Parent; public string Name = ""; public long Start; public ulong Mask;
+    public System.Diagnostics.ProcessPriorityClass Priority = System.Diagnostics.ProcessPriorityClass.Normal;
+    public bool Deny; public int OpenCalls;
+}
+
+sealed class FakeSource : IProcessSource
+{
+    private readonly Dictionary<int, FakeProc> _p = new();
+    private long _clock = 1000;
+    public int SnapshotCalls;
+    public FakeProc this[int pid] => _p[pid];
+    public void Add(int pid, int parent, string name, ulong mask, bool deny = false) =>
+        _p[pid] = new FakeProc { Pid = pid, Parent = parent, Name = name, Mask = mask, Deny = deny, Start = ++_clock };
+    public void Remove(int pid) => _p.Remove(pid);
+    public IReadOnlyList<ProcEntry> Snapshot() { SnapshotCalls++; return _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name)).ToList(); }
+    public IProcessHandle? Open(int pid)
+    {
+        if (!_p.TryGetValue(pid, out var x)) return null;
+        x.OpenCalls++;
+        if (x.Deny) throw new UnauthorizedAccessException("Access is denied.");
+        return new H(x);
+    }
+    private sealed class H : IProcessHandle
+    {
+        private readonly FakeProc _x;
+        public H(FakeProc x) => _x = x;
+        public long StartTime => _x.Start;
+        public ulong GetAffinity() => _x.Mask;
+        public void SetAffinity(ulong mask) => _x.Mask = mask;
+        public System.Diagnostics.ProcessPriorityClass GetPriority() => _x.Priority;
+        public void SetPriority(System.Diagnostics.ProcessPriorityClass v) => _x.Priority = v;
+        public void Dispose() { }
+    }
+}

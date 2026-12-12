@@ -12,10 +12,12 @@ public sealed record CcdInfo(
     ushort Group,
     ulong Mask,
     IReadOnlyList<int> LogicalCpus,
-    bool IsVCache)
+    bool IsVCache,
+    bool IsFrequency = false)
 {
     public string CpuRange => LogicalCpus.Count == 0 ? "n/a" : $"{LogicalCpus[0]}-{LogicalCpus[^1]}";
-    public string Label => IsVCache ? "V-Cache CCD" : "Frequency CCD";
+    /// <summary>"V-Cache CCD", "Frequency CCD" (the non-cache CCD of a dual-CCD X3D) or "CCD n".</summary>
+    public string Label => IsVCache ? "V-Cache CCD" : IsFrequency ? "Frequency CCD" : $"CCD {Index}";
 }
 
 /// <summary>
@@ -35,7 +37,20 @@ public sealed class CpuTopology
         Ccds.Count == 2 && Ccds[0].L3SizeMB != Ccds[1].L3SizeMB && Ccds.All(c => c.Group == 0);
 
     /// <summary>Single L3 domain of 96 MB or more (7800X3D, 9800X3D...).</summary>
-    public bool IsSingleCcdX3D => Ccds.Count == 1 && Ccds[0].L3SizeMB >= 96;
+    public bool IsSingleCcdX3D => Ccds.Count == 1 && Ccds[0].L3SizeMB >= VCacheMinL3MB;
+
+    /// <summary>
+    /// Two or more L3 domains that all carry 3D V-Cache (same large L3 on every CCD).
+    /// Every core already has the extra cache, so pinning is not needed.
+    /// </summary>
+    public bool IsSymmetricX3D => Ccds.Count >= 2 && Ccds.All(c => c.L3SizeMB >= VCacheMinL3MB)
+                                  && Ccds.Select(c => c.L3SizeMB).Distinct().Count() == 1;
+
+    /// <summary>Smallest per-CCD L3 that indicates 3D V-Cache (32 MB base + 64 MB stacked).</summary>
+    public const int VCacheMinL3MB = 96;
+
+    /// <summary>True when the CPU has V-Cache on every core (single-CCD or symmetric X3D).</summary>
+    public bool PinningNotNeeded => IsSingleCcdX3D || IsSymmetricX3D;
 
     public CcdInfo? VCacheCcd => IsDualCcdX3D ? Ccds.First(c => c.IsVCache) : null;
     public CcdInfo? FrequencyCcd => IsDualCcdX3D ? Ccds.First(c => !c.IsVCache) : null;
@@ -57,6 +72,8 @@ public sealed class CpuTopology
                        $"Frequency CCD: CPUs {FrequencyCcd!.CpuRange} ({FrequencyCcd.L3SizeMB} MB L3)";
             if (IsSingleCcdX3D)
                 return $"{CpuName} - single-CCD X3D ({Ccds[0].L3SizeMB} MB L3): every core already has V-Cache, pinning not needed.";
+            if (IsSymmetricX3D)
+                return $"{CpuName} - V-Cache on all {Ccds.Count} CCDs ({Ccds[0].L3SizeMB} MB L3 each): every core already has V-Cache, pinning not needed.";
             return $"{CpuName} - {Ccds.Count} L3 domain(s): not a dual-CCD X3D CPU, pinning disabled.";
         }
     }
@@ -69,27 +86,8 @@ public sealed class CpuTopology
         int logical = Environment.ProcessorCount;
         try
         {
-            var raw = ReadL3Domains();
-            // Deduplicate identical masks and order by first logical CPU.
-            var distinct = raw
-                .GroupBy(r => (r.Group, r.Mask))
-                .Select(g => g.First())
-                .OrderBy(r => r.Group)
-                .ThenBy(r => FirstBit(r.Mask))
-                .ToList();
-
-            int maxMB = distinct.Count == 0 ? 0 : distinct.Max(d => d.SizeMB);
-            bool sizesDiffer = distinct.Select(d => d.SizeMB).Distinct().Count() > 1;
-
-            var ccds = distinct.Select((d, i) => new CcdInfo(
-                Index: i,
-                L3SizeMB: d.SizeMB,
-                Group: d.Group,
-                Mask: d.Mask,
-                LogicalCpus: BitsOf(d.Mask).Select(b => d.Group * 64 + b).ToList(),
-                IsVCache: sizesDiffer && d.SizeMB == maxMB)).ToList();
-
-            return new CpuTopology { CpuName = name, LogicalProcessors = logical, Ccds = ccds };
+            var raw = ReadL3Domains().Select(r => (r.SizeMB, r.Group, r.Mask));
+            return FromL3(name, logical, raw);
         }
         catch (Exception ex)
         {
@@ -100,6 +98,41 @@ public sealed class CpuTopology
                 DetectionError = ex.Message
             };
         }
+    }
+
+    /// <summary>
+    /// Build the topology from raw L3 cache records (size in MB, processor group, affinity
+    /// mask). Pure function - used by <see cref="Detect"/> and by the self-tests.
+    /// </summary>
+    public static CpuTopology FromL3(string cpuName, int logicalProcessors, IEnumerable<(int SizeMB, ushort Group, ulong Mask)> l3)
+    {
+        // Deduplicate identical masks and order by first logical CPU.
+        var distinct = l3
+            .GroupBy(r => (r.Group, r.Mask))
+            .Select(g => g.First())
+            .OrderBy(r => r.Group)
+            .ThenBy(r => FirstBit(r.Mask))
+            .ToList();
+
+        int maxMB = distinct.Count == 0 ? 0 : distinct.Max(d => d.SizeMB);
+        bool sizesDiffer = distinct.Select(d => d.SizeMB).Distinct().Count() > 1;
+
+        var ccds = distinct.Select((d, i) =>
+        {
+            // Mixed sizes: the larger L3 is the V-Cache CCD, the others are frequency CCDs.
+            // Equal sizes: every CCD has V-Cache if the L3 is large enough, otherwise none.
+            bool vcache = sizesDiffer ? d.SizeMB == maxMB : d.SizeMB >= VCacheMinL3MB;
+            return new CcdInfo(
+                Index: i,
+                L3SizeMB: d.SizeMB,
+                Group: d.Group,
+                Mask: d.Mask,
+                LogicalCpus: BitsOf(d.Mask).Select(b => d.Group * 64 + b).ToList(),
+                IsVCache: vcache,
+                IsFrequency: sizesDiffer && !vcache);
+        }).ToList();
+
+        return new CpuTopology { CpuName = cpuName, LogicalProcessors = logicalProcessors, Ccds = ccds };
     }
 
     private static string ReadCpuName()

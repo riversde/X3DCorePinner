@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0 - unreleased
+Reliability, lower overhead and measurable results.
+
+- **New: crash recovery.** While a game runs, the pinned apps and their original affinity are written to a journal in the admin-only `%ProgramData%\X3DCorePinner\pinned.json`. If the app crashes or is killed, the next start (or `--restore-all`) restores every app that is still the same process (PID + creation time + name) and still limited to the frequency CCD, then shows a notification. The journal is deleted after every clean restore.
+- **New: V-Cache driver check.** During a game session the app watches frequency-CCD core parking. If AMD's driver is not parking it (the game is probably not being steered to the V-Cache CCD), the dashboard shows a warning with a shortcut to Diagnostics, the log explains what to check, and one notification is shown per session.
+- **New: Frame analysis A/B mode.** Captures with protection paused (A), then with protection on (B), and shows the change per metric (better / worse / same within 1%). Protection is always put back the way it was.
+- **New: 0.1% low FPS, frame-time graph and saved results.** Each capture is saved as JSON next to its CSV; *Recent captures* lists the last 10. The lows definition (99th / 99.9th percentile frame time) is shown with the results.
+- **Faster engine.** One process snapshot per check instead of one per listed game/app (about 85 per check with the default lists). Processes are opened with only the rights needed (query-limited + set-information).
+- **Fixed:** an app removed from Background apps during a game session was forgotten without being restored; it now stays tracked and is restored when the session ends.
+- **Fixed:** CPUs with V-Cache on every CCD were reported as "not a dual-CCD X3D CPU"; they are now recognised and told that pinning is not needed. Non-X3D CPUs show neutral "CCD n" labels instead of "Frequency CCD".
+- If a game closes during the 3-second start-up wait, no session is started.
+- Self-tests now cover the pinning engine (session start, game process tree, protected names, denied processes, inherited masks, PID reuse, crash journal), topology classification, the driver check and the A/B math. The engine uses a small process-access interface so this runs without touching real processes.
+- Removed the stale `build.yml` copy from the repository root (the workflow lives in `.github/workflows/build.yml`).
+
 ## 1.1.1 - 2026-12-01
 Bug fixes.
 
