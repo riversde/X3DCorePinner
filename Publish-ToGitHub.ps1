@@ -34,11 +34,22 @@ function Invoke-Native {
     return $LASTEXITCODE
 }
 
-# A remote URL with the user-info part replaced (https://user:token@host/... -> https://***@host/...),
-# so a rejected URL can be shown without leaking a credential embedded in it.
+# A remote URL reduced to its safe parts for an error message: scheme, host, port and path.
+# User info (user:token@) becomes ***@; query and fragment are dropped (they can carry tokens);
+# anything that does not parse cleanly is not shown at all. scp-style ssh (git@host:path) has no
+# secret part and is shown as is.
 function Format-RedactedUrl {
     param([string]$Url)
-    return ($Url -replace '^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@]*@', '$1***@')
+    if ($Url -match '^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^@?#\s]*$') { return $Url }
+    try {
+        $u = [Uri]$Url
+        if ($u.IsAbsoluteUri -and $u.Host) {
+            $who = if ($u.UserInfo) { '***@' } else { '' }
+            $port = if ($u.IsDefaultPort) { '' } else { ":$($u.Port)" }
+            return "$($u.Scheme)://$who$($u.Host)$port$($u.AbsolutePath)"
+        }
+    } catch { }
+    return '<remote URL not shown>'
 }
 
 # Every effective push URL of 'origin' must be exactly github.com/<login>/<repo> (https or ssh,

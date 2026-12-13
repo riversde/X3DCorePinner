@@ -28,7 +28,13 @@ public static class CoreText
             if (Lookup?.Invoke(key) is { Length: > 0 } translated) template = translated;
         }
         catch { /* a broken lookup must never hide the text */ }
-        if (args.Length == 0) return template;
+        if (args.Length == 0)
+        {
+            // A text without arguments must not show a raw "{3}": a translation with a placeholder
+            // the English does not have is broken - use the English (review v1.4 F4).
+            bool Ph(string s) => System.Text.RegularExpressions.Regex.IsMatch(s, @"\{\d");
+            return Ph(template) && !Ph(english) ? english : template;
+        }
         try { return string.Format(CultureInfo.CurrentCulture, template, args); }
         catch (FormatException)
         {

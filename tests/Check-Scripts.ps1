@@ -56,17 +56,50 @@ $secret = 'ghp_FAKE0TOKEN0FOR0TEST'
 Check ((Format-RedactedUrl "https://user:$secret@github.com/o/r.git") -eq 'https://***@github.com/o/r.git') 'Format-RedactedUrl removes user:token'
 Check ((Format-RedactedUrl 'https://github.com/o/r.git') -eq 'https://github.com/o/r.git') 'Format-RedactedUrl leaves a plain URL alone'
 Check ((Format-RedactedUrl 'git@github.com:o/r.git') -eq 'git@github.com:o/r.git') 'Format-RedactedUrl leaves an scp-style ssh URL alone'
+# Review v1.4 F1: no credential marker may survive in any form.
+foreach ($leaky in @("https://$secret@github.com/o/r.git", "https://u:$secret@github.com/o/r.git",
+                     "https://github.com/o/r.git?access_token=$secret", "https://github.com/o/r.git#$secret",
+                     "https://user@$secret@evil.example/o/r.git", "https://u%3A$secret@github.com/o/r.git",
+                     "ssh://git:$secret@github.com/o/r.git", "not a url $secret")) {
+    $shown = Format-RedactedUrl $leaky
+    Check (-not $shown.Contains($secret)) "F1: no credential in the shown URL: $shown"
+}
+
+# Isolate every git call below from the caller's environment and config (review v1.4 B2): an
+# inherited GIT_DIR / GIT_WORK_TREE / GIT_CONFIG_* would point "git remote ..." at another
+# repository, and a global url.insteadOf would rewrite the URLs under test. Clear every GIT_*
+# variable for this process, ignore system/global config, and verify the repository git actually
+# resolved is the new temporary one before any remote is changed.
+foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -like 'GIT_*' })) {
+    Remove-Item -Path ("Env:" + $v.Name)
+}
+$env:GIT_CONFIG_NOSYSTEM = '1'
+$emptyConfig = [IO.Path]::GetTempFileName()
+$env:GIT_CONFIG_GLOBAL = $emptyConfig
+$env:GIT_CEILING_DIRECTORIES = [IO.Path]::GetTempPath()
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("x3d-scriptcheck-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 Push-Location $tmp
 try {
     & git init -q -b main 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "git init failed in $tmp ($LASTEXITCODE)" }
+    $resolved = (& git rev-parse --absolute-git-dir 2>$null)
+    $expected = (Resolve-Path (Join-Path $tmp '.git')).Path
+    if ($LASTEXITCODE -ne 0 -or -not $resolved -or
+        [IO.Path]::GetFullPath($resolved.Trim()).TrimEnd('\', '/') -ne [IO.Path]::GetFullPath($expected).TrimEnd('\', '/')) {
+        throw "git resolved '$resolved', not the temporary repository '$expected'. Refusing to change any remote."
+    }
+    Check $true "git calls are isolated to the temporary repository ($expected)"
     function Test-Target {
         param([string]$Url, [string]$PushUrl)
         & git remote remove origin 2>$null | Out-Null
         & git remote add origin $Url | Out-Null
-        if ($PushUrl) { & git remote set-url --push origin $PushUrl | Out-Null }
+        if ($LASTEXITCODE -ne 0) { throw "git remote add failed ($LASTEXITCODE)" }
+        if ($PushUrl) {
+            & git remote set-url --push origin $PushUrl | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "git remote set-url --push failed ($LASTEXITCODE)" }
+        }
         try { Assert-PushTarget -Owner 'riversde' -Repo 'X3DCorePinner'; return 'ok' }
         catch { return $_.Exception.Message }
     }
@@ -81,6 +114,7 @@ try {
 finally {
     Pop-Location
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    Remove-Item -Force $emptyConfig -ErrorAction SilentlyContinue
 }
 
 if ($failed -gt 0) { Write-Host "SCRIPT CHECKS FAILED ($failed)" -ForegroundColor Red; exit 1 }

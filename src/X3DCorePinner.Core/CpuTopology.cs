@@ -186,20 +186,40 @@ public sealed class CpuTopology
         };
     }
 
+    /// <summary>CPUID vendor strings of CPU makers other than AMD (the registry VendorIdentifier).</summary>
+    private static readonly string[] NonAmdVendors =
+    {
+        "GenuineIntel", "HygonGenuine", "CentaurHauls", "Shanghai", "VIA VIA VIA", "CyrixInstead",
+        "TransmetaCPU", "GenuineTMx86", "NexGenDriven", "RiseRiseRise", "SiS SiS SiS", "UMC UMC UMC",
+        "Geode by NSC", "Vortex86 SoC", "Qualcomm Technologies Inc", "ARM Limited", "Apple"
+    };
+
+    /// <summary>Whole words in a CPU name that identify another maker (no ambiguous words like "via").</summary>
+    private static readonly System.Text.RegularExpressions.Regex NonAmdName = new(
+        @"\b(Intel|Xeon|Pentium|Celeron|Qualcomm|Snapdragon|Hygon|Zhaoxin|Ampere|Apple)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex AmdName = new(
+        @"\b(AMD|Ryzen|Threadripper|EPYC)\b|X3D\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     /// <summary>
-    /// The vendor string decides when it is known. Without it the name decides: "AMD" yes,
-    /// "Intel" (or any other known vendor name) no. When both are unknown the CPU is treated
-    /// as possibly AMD, so a failed registry read never switches pinning off on a real X3D.
+    /// False only when the CPU is positively identified as another maker. In order:
+    /// 1. vendor "AuthenticAMD" -> AMD; a recognized non-AMD vendor string -> not AMD;
+    /// 2. any other vendor value (missing, "Unknown", "AMD", garbage) is not trusted: the name decides,
+    ///    positive AMD/Ryzen evidence first, then a whole-word non-AMD brand;
+    /// 3. nothing recognizable -> possibly AMD, so a failed or odd registry read never turns
+    ///    pinning off on a real X3D (review v1.4 B1). All matching is culture-invariant (F2).
     /// </summary>
     public static bool IsAmdOrUnknownCpu(string? vendor, string? name)
     {
-        if (!string.IsNullOrWhiteSpace(vendor))
-            return vendor.Trim().Equals("AuthenticAMD", StringComparison.OrdinalIgnoreCase);
+        string v = (vendor ?? "").Trim();
+        if (v.Equals("AuthenticAMD", StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (var other in NonAmdVendors)
+            if (v.Equals(other, StringComparison.OrdinalIgnoreCase)) return false;
         string n = name ?? "";
-        if (n.Contains("AMD", StringComparison.OrdinalIgnoreCase)) return true;
-        foreach (var other in new[] { "Intel", "Qualcomm", "Snapdragon", "ARM", "Ampere", "VIA", "Zhaoxin", "Hygon" })
-            if (System.Text.RegularExpressions.Regex.IsMatch(n, $@"\b{other}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                return false;
+        if (AmdName.IsMatch(n)) return true;
+        if (NonAmdName.IsMatch(n)) return false;
         return true;
     }
 
