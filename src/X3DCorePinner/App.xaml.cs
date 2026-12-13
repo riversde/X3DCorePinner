@@ -553,7 +553,7 @@ namespace X3DCorePinner
                 using (var probe = new WmiProcessStartSource())
                 {
                     probe.Start();
-                    if (!probe.IsAvailable) throw new InvalidOperationException("WMI process-start subscription could not be started");
+                    if (!probe.IsAvailable) throw new InvalidOperationException("WMI process-start subscription could not be started: " + probe.LastError);
                     Log.Info("SMOKE: event-driven pinning source started.");
                 }
             }

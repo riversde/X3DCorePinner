@@ -36,6 +36,9 @@ public sealed class WmiProcessStartSource : IProcessStartSource
 
     public bool IsAvailable { get; private set; }
 
+    /// <summary>Why the last Start() failed (null when it succeeded), for the log and the CI smoke test.</summary>
+    public string? LastError { get; private set; }
+
     public void Start()
     {
         if (_disposed || IsAvailable) return;
@@ -46,18 +49,26 @@ public sealed class WmiProcessStartSource : IProcessStartSource
             // parameter" (1.3.0 test build). ProcessName is the image file name, never localized.
             var scope = new System.Management.ManagementScope(@"\\.\root\cimv2");
             scope.Connect();
-            var query = new System.Management.WqlEventQuery("SELECT ProcessName, ProcessID FROM Win32_ProcessStartTrace");
+            // The standard form for this extrinsic event class (Microsoft samples use SELECT *).
+            var query = new System.Management.WqlEventQuery("SELECT * FROM Win32_ProcessStartTrace");
             _scope = scope;
             _watcher = new System.Management.ManagementEventWatcher(scope, query);
             _watcher.EventArrived += OnEventArrived;
             _watcher.Start();
             IsAvailable = true;
+            LastError = null;
             Log.Ok("Event-driven pinning active (WMI process-start notifications).");
         }
         catch (Exception ex)
         {
             IsAvailable = false;
-            Log.Warn($"Event-driven pinning unavailable ({ex.Message}); the polling tick stays the backstop.");
+            string hr = ex is System.Runtime.InteropServices.COMException com ? $" 0x{com.HResult:X8}"
+                      : ex is System.Management.ManagementException mex ? $" {mex.ErrorCode}" : "";
+            LastError = $"{ex.GetType().Name}{hr}: {ex.Message.Trim()}";
+            Log.Warn($"Event-driven pinning unavailable ({LastError}); the polling tick stays the backstop.");
+            try { _watcher?.Dispose(); } catch { }
+            _watcher = null;
+            _scope = null;
         }
     }
 

@@ -45,7 +45,7 @@ jobs:
             $null = $p.Handle   # keep the handle so ExitCode is available after exit
             if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "UI smoke test ($lang) timed out" }
             Get-ChildItem 'dist/X3DCorePinner/Data/Logs' -Filter *.log -ErrorAction SilentlyContinue |
-              Get-Content | Select-String -Pattern 'SMOKE|UI error|Unhandled' | ForEach-Object { Write-Host $_.Line }
+              Get-Content | Select-String -Pattern 'SMOKE|UI error|Unhandled|\[WARN|\[ERROR' | ForEach-Object { Write-Host $_.Line }
             if ($p.ExitCode -ne 0) { throw "UI smoke test ($lang) failed: exit code $($p.ExitCode)" }
             $logText = Get-ChildItem 'dist/X3DCorePinner/Data/Logs' -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Raw
             if ($logText -notmatch 'SMOKE OK') { throw "UI smoke test ($lang): exit code 0 but no 'SMOKE OK' in the log" }
