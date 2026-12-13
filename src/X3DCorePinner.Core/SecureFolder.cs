@@ -94,20 +94,25 @@ public static class SecureFolder
     }
 
     /// <summary>True if the running exe and its folder are protected from non-admin changes.</summary>
-    public static bool AppLocationIsProtected(out string reason)
+    public static bool AppLocationIsProtected(out string reason) => AppLocationIsProtected(out reason, out _);
+
+    /// <summary>As above; <paramref name="displayReason"/> is the reason in the UI language (#30), <paramref name="reason"/> stays English.</summary>
+    public static bool AppLocationIsProtected(out string reason, out string displayReason)
     {
         string dir = Path.GetDirectoryName(AppInfo.ExePath) ?? AppInfo.ExeDir;
         if (IsWritableByNonAdmins(dir))
         {
             reason = $"The folder \"{dir}\" can be modified without administrator rights.";
+            displayReason = CoreText.T("Audit_Location_Folder_Writable", "The folder \"{0}\" can be modified without administrator rights.", dir);
             return false;
         }
         if (IsWritableByNonAdmins(AppInfo.ExePath))
         {
             reason = $"\"{AppInfo.ExePath}\" can be modified without administrator rights.";
+            displayReason = CoreText.T("Audit_Location_Exe_Writable", "\"{0}\" can be modified without administrator rights.", AppInfo.ExePath);
             return false;
         }
-        reason = "";
+        reason = displayReason = "";
         return true;
     }
 

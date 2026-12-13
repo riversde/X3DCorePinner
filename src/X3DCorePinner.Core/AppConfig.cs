@@ -151,34 +151,50 @@ public sealed class AppConfig
     /// <summary>
     /// #18: parse and validate an exported settings file. Returns null with a reason when the
     /// file is not usable: not JSON, a newer (unknown) config version, or no games left after
-    /// normalization. Never throws.
+    /// normalization. Never throws. <paramref name="reason"/> is English (for the log).
     /// </summary>
-    public static AppConfig? ParseImport(string json, out string reason)
+    public static AppConfig? ParseImport(string json, out string reason) => ParseImport(json, out reason, out _);
+
+    /// <summary>As above; <paramref name="displayReason"/> is the same reason in the UI language (#30).</summary>
+    public static AppConfig? ParseImport(string json, out string reason, out string displayReason)
     {
         reason = "";
-        AppConfig? cfg;
-        try { cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOpts); }
-        catch (Exception ex) { reason = "not a valid settings file (" + ex.Message + ")"; return null; }
-        if (cfg == null) { reason = "the file is empty"; return null; }
-        if (cfg.ConfigVersion > CurrentConfigVersion)
+        displayReason = "";
+        string r = "", d = "";
+        AppConfig? Reject(string key, string english, params object?[] args)
         {
-            reason = $"it was written by a newer version (config version {cfg.ConfigVersion})";
+            r = string.Format(System.Globalization.CultureInfo.InvariantCulture, english, args);
+            d = CoreText.T(key, english, args);
             return null;
         }
-        // Null-field policy: an explicit null for Games or BackgroundApps means a damaged export
-        // (a real export always writes both lists) and is rejected rather than silently clearing
-        // the user's lists. Profiles may be null or absent (exports from v1.2 have none): empty.
-        if (cfg.Games == null) { reason = "the Games list is missing (null)"; return null; }
-        if (cfg.BackgroundApps == null) { reason = "the Background apps list is missing (null)"; return null; }
-        try
+        AppConfig? result = Parse();
+        reason = r;
+        displayReason = d;
+        return result;
+
+        AppConfig? Parse()
         {
-            cfg.Profiles ??= new List<GameProfile>();
-            Migrate(cfg);
-            cfg.Normalize();
+            AppConfig? cfg;
+            try { cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOpts); }
+            catch (Exception ex) { return Reject("Import_Reject_NotJson", "not a valid settings file ({0})", ex.Message); }
+            if (cfg == null) return Reject("Import_Reject_Empty", "the file is empty");
+            if (cfg.ConfigVersion > CurrentConfigVersion)
+                return Reject("Import_Reject_Newer", "it was written by a newer version (config version {0})", cfg.ConfigVersion);
+            // Null-field policy: an explicit null for Games or BackgroundApps means a damaged export
+            // (a real export always writes both lists) and is rejected rather than silently clearing
+            // the user's lists. Profiles may be null or absent (exports from v1.2 have none): empty.
+            if (cfg.Games == null) return Reject("Import_Reject_Games_Null", "the Games list is missing (null)");
+            if (cfg.BackgroundApps == null) return Reject("Import_Reject_Bg_Null", "the Background apps list is missing (null)");
+            try
+            {
+                cfg.Profiles ??= new List<GameProfile>();
+                Migrate(cfg);
+                cfg.Normalize();
+            }
+            catch (Exception ex) { return Reject("Import_Reject_Invalid", "its contents are invalid ({0})", ex.Message); }
+            if (cfg.Games.Count == 0) return Reject("Import_Reject_No_Games", "it contains no games");
+            return cfg;
         }
-        catch (Exception ex) { reason = "its contents are invalid (" + ex.Message + ")"; return null; }
-        if (cfg.Games.Count == 0) { reason = "it contains no games"; return null; }
-        return cfg;
     }
 
     /// <summary>Trim, lower-case, add ".exe", de-duplicate, clamp numbers.</summary>

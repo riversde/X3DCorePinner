@@ -48,15 +48,32 @@ namespace X3DCorePinner
             // CPU / CCD rows
             foreach (var c in _app.Topology.Ccds) _ccdRows.Add(new CcdRow(c, FindBrush(c.IsVCache ? "AccentBrush" : "FreqBrush")));
             CcdList.ItemsSource = _ccdRows;
+            _loadingSettings = true;   // populating the list must never count as a user choice
+            try
+            {
+                CmbLanguage.ItemsSource = new[]
+                {
+                    new ValueChoice("auto", Ui.L("Lang_Auto")),
+                    new ValueChoice("en", Ui.L("Lang_English")),
+                    new ValueChoice("es", Ui.L("Lang_Spanish"))
+                };
+            }
+            finally { _loadingSettings = false; }
+            ColLowerPriority.ItemsSource = new[]
+            {
+                new ValueChoice("Default", Ui.L("Prio_Default")),
+                new ValueChoice("On", Ui.L("Word_On")),
+                new ValueChoice("Off", Ui.L("Word_Off"))
+            };
             _monitor = new CcdMonitor(_app.Topology);
             if (_monitor.Error != null) Log.Warn($"Live CCD monitor unavailable: {_monitor.Error}");
 
             HeaderCpu.Text = _app.Topology.CpuName;
             CpuName.Text = _app.Topology.CpuName;
             CpuTopo.Text = _app.Topology.IsDualCcdX3D
-                ? $"V-Cache CCD: CPUs {_app.Topology.VCacheCcd!.CpuRange} ({_app.Topology.VCacheCcd.L3SizeMB} MB L3)  |  " +
-                  $"Frequency CCD: CPUs {_app.Topology.FrequencyCcd!.CpuRange} ({_app.Topology.FrequencyCcd.L3SizeMB} MB L3)"
-                : _app.Topology.Summary;
+                ? Ui.L("Topo_Dual_Line", _app.Topology.VCacheCcd!.CpuRange, _app.Topology.VCacheCcd.L3SizeMB,
+                       _app.Topology.FrequencyCcd!.CpuRange, _app.Topology.FrequencyCcd.L3SizeMB)
+                : _app.Topology.DisplaySummary;
 
             // Logs
             TxtLog.Text = string.Join(Environment.NewLine, Log.GetRecent().Select(e => e.ToString()));
@@ -64,8 +81,8 @@ namespace X3DCorePinner
             Log.Written += OnLogWritten;
 
             // About
-            AboutVersion.Text = $"Version {AppInfo.Version}  |  by {AppInfo.Author}  |  MIT License" +
-                                (AppInfo.IsPortable ? "  |  portable mode" : "");
+            AboutVersion.Text = Ui.L("About_Version_Line", AppInfo.Version, AppInfo.Author) +
+                                (AppInfo.IsPortable ? Ui.L("About_Portable_Suffix") : "");
             RepoLink.NavigateUri = new Uri(AppInfo.RepoUrl);
             RepoLinkText.Text = AppInfo.RepoUrl.Replace("https://", "");
 
@@ -157,7 +174,7 @@ namespace X3DCorePinner
                     break;
                 default:
                     StatusTitle.Text = topo.PinningNotNeeded ? Ui.L("Status_NotNeeded_Title") : Ui.L("Status_NotSupported_Title");
-                    StatusDetail.Text = topo.Summary + Ui.L("Status_Unsupported_Detail_Suffix");
+                    StatusDetail.Text = topo.DisplaySummary + Ui.L("Status_Unsupported_Detail_Suffix");
                     StatusPillText.Text = topo.PinningNotNeeded ? Ui.L("Status_NotNeeded_Pill") : Ui.L("Status_NotSupported_Pill");
                     StatusDot.Fill = FindBrush("SubTextBrush");
                     break;
@@ -269,6 +286,12 @@ namespace X3DCorePinner
                 ChkCloseToTray.IsChecked = _app.Config.CloseToTray;
                 ChkUpdates.IsChecked = _app.Config.CheckForUpdates;
                 ChkHotkey.IsChecked = _app.Config.GlobalHotkey;
+                CmbLanguage.SelectedValue = (_app.Config.UiLanguage ?? "auto").Trim().ToLowerInvariant() switch
+                {
+                    "en" => "en",
+                    "es" => "es",
+                    _ => "auto"
+                };
                 TxtInterval.Text = _app.Config.IntervalSeconds.ToString();
                 bool installed = false;
                 try { installed = StartupTask.IsInstalled(); } catch { }
@@ -294,6 +317,36 @@ namespace X3DCorePinner
                 _app.ApplyHotkey(hotkey);
             }
             _app.SaveConfig();
+        }
+
+        /// <summary>
+        /// UI language (auto / en / es). Saved transactionally and applied at the next normal start.
+        /// There is deliberately no automatic restart: a fresh instance cannot take over a running
+        /// game session safely, and relaunching an elevated exe needs a trusted-location gate
+        /// (v1.4 review round 2, R2-B1..B3).
+        /// </summary>
+        private void CmbLanguage_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loadingSettings || CmbLanguage.SelectedValue is not string lang) return;
+            string current = (_app.Config.UiLanguage ?? "auto").Trim().ToLowerInvariant();
+            if (current is not ("en" or "es")) current = "auto";
+            if (lang == current) return;
+
+            // Save a copy first; publish it only when it is on disk (R2-F1).
+            var updated = _app.Config.Clone();
+            updated.UiLanguage = lang;
+            if (!updated.TrySave())
+            {
+                Log.Warn($"UI language {lang} could not be saved; keeping {current}.");
+                _loadingSettings = true;
+                try { CmbLanguage.SelectedValue = current; }
+                finally { _loadingSettings = false; }
+                MessageBox.Show(this, Ui.L("Msg_Language_Save_Failed"), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            _app.PublishConfig(updated);
+            Log.Info($"UI language set to {lang} (applies at the next start).");
+            MessageBox.Show(this, Ui.L("Msg_Language_Next_Start"), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         private void ChkStartup_Click(object sender, RoutedEventArgs e)
@@ -344,8 +397,8 @@ namespace X3DCorePinner
             var (exact, swept) = _app.EmergencyRestore();
             int left = _app.Engine.PendingRestoreCount;
             MessageBox.Show(this,
-                $"{exact} app(s) restored to their original cores.\n{swept} other listed app(s) set back to all cores." +
-                (left > 0 ? $"\n{left} app(s) could not be restored yet (in use by the game or access denied); they are retried automatically." : ""),
+                Ui.L("Msg_Restore_Result", exact) + "\n" + Ui.L("Msg_Restore_Swept", swept) +
+                (left > 0 ? "\n" + Ui.L("Msg_Restore_Left", left) : ""),
                 AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
             RefreshAll();
         }
@@ -722,25 +775,33 @@ namespace X3DCorePinner
             finally
             {
                 // Put protection back exactly as the user had it.
-                string? restoreProblem = null;
+                // restoreProblem is English (log); restoreProblemUi is the same in the UI language (#30).
+                string? restoreProblem = null, restoreProblemUi = null;
                 try
                 {
                     // IsActive = the user's intended state (a start queued behind a slow pause counts as on).
                     if (wasRunning && !_app.Engine.IsActive) _app.Engine.Start();
                     else if (!wasRunning && _app.Engine.IsActive)
                     {
-                        if (!await Task.Run(() => _app.Engine.Stop())) restoreProblem = "protection is still pausing (apps are being restored)";
+                        if (!await Task.Run(() => _app.Engine.Stop()))
+                        {
+                            restoreProblem = "protection is still pausing (apps are being restored)";
+                            restoreProblemUi = Ui.L("Ab_Problem_Still_Pausing");
+                        }
                     }
                     if (_app.Engine.IsActive != wasRunning && restoreProblem == null)
+                    {
                         restoreProblem = wasRunning ? "protection could not be turned back on" : "protection could not be paused again";
+                        restoreProblemUi = Ui.L(wasRunning ? "Ab_Problem_Not_Resumed" : "Ab_Problem_Not_Paused");
+                    }
                     else if (wasRunning && _app.Engine.State == EngineState.Paused)
-                        FaProgress.Text += "  Protection turns back on as soon as the earlier pause finishes.";
+                        FaProgress.Text += "  " + Ui.L("Ab_Resume_After_Pause");
                 }
-                catch (Exception ex) { restoreProblem = ex.Message; }
+                catch (Exception ex) { restoreProblem = restoreProblemUi = ex.Message; }
                 if (restoreProblem != null)
                 {
                     Log.Error($"Could not put protection back the way it was after A/B: {restoreProblem}");
-                    FaProgress.Text += $"  WARNING: could not put protection back the way it was ({restoreProblem}) - check the Dashboard.";
+                    FaProgress.Text += "  " + Ui.L("Ab_Restore_Warning", restoreProblemUi ?? restoreProblem);
                 }
                 _app.ExclusiveOperation = null;
                 SetFaBusy(false);
@@ -759,7 +820,7 @@ namespace X3DCorePinner
             }))).ToList();
             FaAbList.ItemsSource = rows;
             string Pct(string metric) =>
-                rows.FirstOrDefault(r => r.Metric == metric)?.DeltaText ?? "n/a";
+                rows.FirstOrDefault(r => r.MetricKey == metric)?.DeltaText ?? Ui.L("Word_NA");
             FaAbSummary.Text = Ui.L("Ab_Summary", a.Game, Pct("Average FPS"), Pct("1% low"), Pct("0.1% low"),
                                    a.CapturedAt, b.CapturedAt, a.MainPresentMode, a.MainPresentModePct, b.MainPresentMode, b.MainPresentModePct) +
                                (FrameResults.PresentModeChange(a, b) is string warn ? "  " + warn : "");
@@ -774,9 +835,9 @@ namespace X3DCorePinner
             FaLow01.Text = s.PointOneLowFps > 0 ? s.PointOneLowFps.ToString("0.0") : "n/a";
             FaLowsDef.Text = FrameStats.LowsDefinition;
             FaFrame.Text = $"{s.AvgFrameMs:0.00} ms";
-            FaCpu.Text = s.AvgCpuBusyMs.HasValue ? $"{s.AvgCpuBusyMs:0.00} ms" : "n/a";
-            FaGpu.Text = s.AvgGpuBusyMs.HasValue ? $"{s.AvgGpuBusyMs:0.00} ms" : "n/a";
-            FaLat.Text = s.AvgLatencyMs.HasValue ? $"{s.AvgLatencyMs:0.0} ms" : "n/a";
+            FaCpu.Text = s.AvgCpuBusyMs.HasValue ? $"{s.AvgCpuBusyMs:0.00} ms" : Ui.L("Word_NA");
+            FaGpu.Text = s.AvgGpuBusyMs.HasValue ? $"{s.AvgGpuBusyMs:0.00} ms" : Ui.L("Word_NA");
+            FaLat.Text = s.AvgLatencyMs.HasValue ? $"{s.AvgLatencyMs:0.0} ms" : Ui.L("Word_NA");
             FaBottleneck.Text = s.Bottleneck;
             FaVerdict.Text = s.PresentVerdict;
             FaModes.Text = string.Join("   |   ", s.PresentModes.Select(m => $"{m.Mode}: {m.SharePct}%"));
@@ -823,11 +884,25 @@ namespace X3DCorePinner
                                   (max > yMax ? Ui.L("Graph_Clipped") : "");
         }
 
+        /// <summary>
+        /// Capture labels are stored in the result files in English (they are data, compared and
+        /// matched later); translate only the known ones for display (#30).
+        /// </summary>
+        internal static string CaptureLabelText(string? label) => label switch
+        {
+            "Protection on" => Ui.L("Fa_Label_On"),
+            "Protection off" => Ui.L("Fa_Label_Off"),
+            "Capture" => Ui.L("Fa_Label_Capture"),
+            "A: protection off" => Ui.L("Fa_Label_A_Off"),
+            "B: protection on" => Ui.L("Fa_Label_B_On"),
+            _ => label ?? ""
+        };
+
         private void RefreshFaHistory()
         {
             var recent = FrameResults.LoadRecent(AppInfo.ReportsDir, 10);
             FaHistory.ItemsSource = recent.Select(r =>
-                $"{r.CapturedAt:yyyy-MM-dd HH:mm}  {r.Game,-24} {r.Label,-20} {r.AvgFps,7:0.0} avg  {r.OnePercentLowFps,7:0.0} 1%  {r.PointOneLowFps,7:0.0} 0.1%").ToList();
+                Ui.L("Fa_History_Row", r.CapturedAt, r.Game, CaptureLabelText(r.Label), r.AvgFps, r.OnePercentLowFps, r.PointOneLowFps)).ToList();
             FaHistoryEmpty.Visibility = recent.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -899,6 +974,13 @@ namespace X3DCorePinner
             }
             Nav.SelectedIndex = 0;
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+
+            // Language selector: three choices, showing the saved setting (auto in a fresh CI profile).
+            string saved = (_app.Config.UiLanguage ?? "auto").Trim().ToLowerInvariant();
+            string expected = saved is "en" or "es" ? saved : "auto";
+            if (CmbLanguage.Items.Count != 3 || CmbLanguage.SelectedValue as string != expected)
+                throw new InvalidOperationException($"language selector: {CmbLanguage.Items.Count} items, selected '{CmbLanguage.SelectedValue}', expected '{expected}'");
+            Log.Info($"SMOKE: language selector shows '{expected}' ({string.Join(" / ", CmbLanguage.Items.Cast<ValueChoice>().Select(c => c.Text))}).");
         }
 
         // =================================================================== v1.3 features
@@ -1027,7 +1109,7 @@ namespace X3DCorePinner
                         string.Equals(ProcessNames.StripExe(c.Game), ProcessNames.StripExe(s.Game), StringComparison.OrdinalIgnoreCase) &&
                         c.CapturedAt >= s.Started.AddMinutes(-2) &&
                         c.CapturedAt <= s.Started.AddMinutes(Math.Max(s.DurationMinutes, 1) + 2));
-                    if (match != null) capture = $"{match.Label} ({match.CapturedAt:HH:mm}, {match.AvgFps:0} fps)";
+                    if (match != null) capture = Ui.L("History_Capture", CaptureLabelText(match.Label), match.CapturedAt, match.AvgFps);
                 }
                 return new HistoryRow(s, capture);
             }).ToList();
@@ -1080,11 +1162,11 @@ namespace X3DCorePinner
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
-                var imported = AppConfig.ParseImport(File.ReadAllText(dlg.FileName), out string reason);
+                var imported = AppConfig.ParseImport(File.ReadAllText(dlg.FileName), out string reason, out string displayReason);
                 if (imported == null)
                 {
                     Log.Warn($"Settings import rejected: {reason}.");
-                    MessageBox.Show(this, Ui.L("Msg_Import_Not_Settings") + "\n\n" + reason, AppInfo.ProductName,
+                    MessageBox.Show(this, Ui.L("Msg_Import_Not_Settings") + "\n\n" + displayReason, AppInfo.ProductName,
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
@@ -1138,13 +1220,16 @@ namespace X3DCorePinner
             Suggestion = g;
             DisplayName = g.DisplayName;
             Source = g.Source;
-            ExeText = g.ExeNames.Count == 0 ? "(none detected)" : string.Join(", ", g.ExeNames);
+            ExeText = g.ExeNames.Count == 0 ? Ui.L("Scan_None_Detected") : string.Join(", ", g.ExeNames);
         }
         public GameSuggestion Suggestion { get; }
         public string DisplayName { get; }
         public string Source { get; }
         public string ExeText { get; }
     }
+
+    /// <summary>A stored value with its translated display text (combo boxes, #30).</summary>
+    public sealed record ValueChoice(string Value, string Text);
 
     public sealed class ProfileRow
     {
@@ -1198,7 +1283,7 @@ namespace X3DCorePinner
         public CcdRow(CcdInfo ccd, Brush brush)
         {
             Index = ccd.Index;
-            Label = $"{ccd.Label}  (CPUs {ccd.CpuRange}, {ccd.L3SizeMB} MB L3)";
+            Label = Ui.L("Ccd_Row_Label", ccd.Label, ccd.CpuRange, ccd.L3SizeMB);
             Brush = brush;
         }
 
@@ -1222,8 +1307,8 @@ namespace X3DCorePinner
         {
             Util = Math.Clamp(util, 0, 100);
             ValueText = parkedPct.HasValue
-                ? $"{util:0}% load  |  {parkedPct:0}% parked"
-                : $"{util:0}% load";
+                ? Ui.L("Ccd_Load_Parked", util, parkedPct.Value)
+                : Ui.L("Ccd_Load", util);
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -1253,16 +1338,36 @@ namespace X3DCorePinner
     {
         public AbRow(FrameDelta d, Brush brush)
         {
-            Metric = d.Metric;
+            // Metric/verdict names from the core are stable keys; show them in the UI language (#30).
+            MetricKey = d.Metric;
+            Metric = d.Metric switch
+            {
+                "Average FPS" => Ui.L("Ab_Metric_Avg_Fps"),
+                "1% low" => Ui.L("Ab_Metric_1_Low"),
+                "0.1% low" => Ui.L("Ab_Metric_01_Low"),
+                "Frame time" => Ui.L("Ab_Metric_Frame_Time"),
+                "CPU busy" => Ui.L("Ab_Metric_Cpu_Busy"),
+                "GPU busy" => Ui.L("Ab_Metric_Gpu_Busy"),
+                "Display latency" => Ui.L("Ab_Metric_Latency"),
+                _ => d.Metric
+            };
             string fmt = d.Unit == "fps" ? "0.0" : "0.00";
-            AText = d.A is double a ? $"{a.ToString(fmt)} {d.Unit}" : "n/a";
-            BText = d.B is double b ? $"{b.ToString(fmt)} {d.Unit}" : "n/a";
+            string na = Ui.L("Word_NA");
+            AText = d.A is double a ? $"{a.ToString(fmt)} {d.Unit}" : na;
+            BText = d.B is double b ? $"{b.ToString(fmt)} {d.Unit}" : na;
             DeltaText = d.DeltaPct is double p ? $"{(p >= 0 ? "+" : "")}{p:0.0}%"
-                      : d.Delta is double dd ? $"{(dd >= 0 ? "+" : "")}{dd.ToString(fmt)} {d.Unit}" : "n/a";
-            Verdict = d.Verdict;
+                      : d.Delta is double dd ? $"{(dd >= 0 ? "+" : "")}{dd.ToString(fmt)} {d.Unit}" : na;
+            Verdict = d.Verdict switch
+            {
+                "better" => Ui.L("Ab_Verdict_Better"),
+                "worse" => Ui.L("Ab_Verdict_Worse"),
+                "same" => Ui.L("Ab_Verdict_Same"),
+                _ => na
+            };
             Brush = brush;
         }
 
+        public string MetricKey { get; }
         public string Metric { get; }
         public string AText { get; }
         public string BText { get; }
@@ -1279,7 +1384,13 @@ namespace X3DCorePinner
             Detail = item.Detail;
             Fix = item.Fix;
             Brush = brush;
-            StatusText = item.Status.ToString().ToUpperInvariant();
+            StatusText = item.Status switch
+            {
+                AuditStatus.Ok => Ui.L("Audit_Status_Ok"),
+                AuditStatus.Warn => Ui.L("Audit_Status_Warn"),
+                AuditStatus.Fail => Ui.L("Audit_Status_Fail"),
+                _ => Ui.L("Audit_Status_Info")
+            };
             FixVisibility = string.IsNullOrWhiteSpace(item.Fix) ? Visibility.Collapsed : Visibility.Visible;
         }
 

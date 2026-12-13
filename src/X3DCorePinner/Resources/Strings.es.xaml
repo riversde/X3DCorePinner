@@ -228,4 +228,132 @@
     <sys:String xml:space="preserve" x:Key="Graph_Clipped">  |  los picos más altos se recortan arriba</sys:String>
     <sys:String x:Key="Msg_Import_Write_Failed">no se pudo escribir el archivo de configuración (ver registro)</sys:String>
     <sys:String x:Key="Msg_Import_Engine_Not_Applied">La configuración se importó, pero la protección no se pudo cambiar a {0} ahora mismo. Usa el botón Pausar / Reanudar.</sys:String>
+    <!-- v1.4 (#30): text from the core library (audit, CPU description, import reasons, A/B note) and remaining UI text -->
+    <sys:String x:Key="Ab_PresentMode_Changed">El modo de presentación cambió entre capturas: A = {0}, B = {1}. Eso solo ya cambia los FPS y la latencia, así que toma esta comparación con cuidado.</sys:String>
+    <sys:String x:Key="Audit_Admin_Fail">Sin permisos elevados: la fijación fallará en la mayoría de las apps.</sys:String>
+    <sys:String x:Key="Audit_Admin_Fix">Reinicia la app (pide permisos de administrador).</sys:String>
+    <sys:String x:Key="Audit_Admin_Ok">Se ejecuta con permisos elevados: puede cambiar la afinidad de las apps en segundo plano.</sys:String>
+    <sys:String x:Key="Audit_BgCapture_Fix">Desactiva la grabación en segundo plano (o pon AppCaptureEnabled = 0).</sys:String>
+    <sys:String x:Key="Audit_BgCapture_On">Activada: graba mientras juegas.</sys:String>
+    <sys:String x:Key="Audit_Cpu_Error">No se pudo leer la topología de caché: {0}</sys:String>
+    <sys:String x:Key="Audit_Cpu_Fix">Fijar apps solo ayuda en CPU X3D de dos CCD (7950X3D, 7900X3D, 9950X3D, 9900X3D). Los diagnósticos siguen funcionando.</sys:String>
+    <sys:String x:Key="Audit_DriverVersion_Fix">Mantén actualizado el controlador de chipset (amd.com &gt; Drivers &gt; Chipsets); reinstálalo después de cambiar la CPU.</sys:String>
+    <sys:String x:Key="Audit_DriverVersion_Missing">No se encontró el paquete de chipset AMD ni el archivo del controlador optimizador de V-Cache.</sys:String>
+    <sys:String x:Key="Audit_DriverVersion_Missing_Fix">Instala el controlador de chipset AMD más reciente (instalación completa).</sys:String>
+    <sys:String x:Key="Audit_Enabled">Activada.</sys:String>
+    <sys:String x:Key="Audit_GameBar_Missing">No instalada (o no encontrada para este usuario).</sys:String>
+    <sys:String x:Key="Audit_GameBar_Missing_Fix">Instala Xbox Game Bar desde la Microsoft Store. El controlador V-Cache de AMD usa la detección de juegos de Game Bar para aparcar el CCD de frecuencia; sin ella los juegos no van al CCD con V-Cache.</sys:String>
+    <sys:String x:Key="Audit_GameBar_Ok">Instalada ({0}). El controlador V-Cache de AMD usa su detección de juegos.</sys:String>
+    <sys:String x:Key="Audit_GameBar_Ok_Fix">Si un juego no va al CCD con V-Cache, pulsa Win+G en el juego y marca 'Recordar que esto es un juego'. Mantén Game Bar actualizada (Microsoft Store).</sys:String>
+    <sys:String x:Key="Audit_GameMode_Fix">Configuración &gt; Juegos &gt; Modo de juego &gt; Activado (ayuda al controlador V-Cache a detectar juegos).</sys:String>
+    <sys:String x:Key="Audit_Hags_Default">Valor predeterminado del controlador.</sys:String>
+    <sys:String x:Key="Audit_Hvci_Off">Integridad de memoria desactivada; {0}.</sys:String>
+    <sys:String x:Key="Audit_Hvci_On">Integridad de memoria activada; {0}.</sys:String>
+    <sys:String x:Key="Audit_Location_Fix">Mueve la carpeta X3DCorePinner a C:\Program Files\X3DCorePinner. Si no, programas sin permisos de administrador podrían reemplazar archivos que carga esta app elevada. Iniciar con Windows lo requiere.</sys:String>
+    <sys:String x:Key="Audit_Location_Ok">Solo los administradores pueden modificar la carpeta de la app.</sys:String>
+    <sys:String x:Key="Audit_Mpo_Fix">Los juegos en ventana sin bordes no pueden usar Independent Flip por hardware sin MPO. Borra el valor OverlayTestMode y reinicia.</sys:String>
+    <sys:String x:Key="Audit_Mpo_Off">Desactivada (OverlayTestMode = 5).</sys:String>
+    <sys:String x:Key="Audit_N_Admin">Permisos de administrador</sys:String>
+    <sys:String x:Key="Audit_N_BgCapture">Captura en segundo plano de Game Bar</sys:String>
+    <sys:String x:Key="Audit_N_Cpu">Topología de la CPU</sys:String>
+    <sys:String x:Key="Audit_N_DriverVersion">Versión del chipset AMD / controlador V-Cache</sys:String>
+    <sys:String x:Key="Audit_N_GameBar">Xbox Game Bar</sys:String>
+    <sys:String x:Key="Audit_N_GameMode">Modo de juego</sys:String>
+    <sys:String x:Key="Audit_N_Hags">Programación de GPU acelerada por hardware</sys:String>
+    <sys:String x:Key="Audit_N_Location">Ubicación de la app</sys:String>
+    <sys:String x:Key="Audit_N_Mpo">Superposición multiplano (MPO)</sys:String>
+    <sys:String x:Key="Audit_N_Overlays">Apps de superposición / captura</sys:String>
+    <sys:String x:Key="Audit_N_PowerPlan">Plan de energía</sys:String>
+    <sys:String x:Key="Audit_N_VCacheDefault">Valor predeterminado del controlador V-Cache</sys:String>
+    <sys:String x:Key="Audit_N_VCacheSvc">Controlador AMD 3D V-Cache</sys:String>
+    <sys:String x:Key="Audit_N_Vbs">VBS / Integridad de memoria</sys:String>
+    <sys:String x:Key="Audit_N_Windowed">Optimizaciones para juegos en ventana</sys:String>
+    <sys:String x:Key="Audit_N_Windows">Versión de Windows</sys:String>
+    <sys:String x:Key="Audit_Off">Desactivado.</sys:String>
+    <sys:String x:Key="Audit_On">Activado.</sys:String>
+    <sys:String x:Key="Audit_Overlays_Composed">{0}. Tu última captura de frames ({1}, {2:yyyy-MM-dd HH:mm}) la compuso DWM ({3}).</sys:String>
+    <sys:String x:Key="Audit_Overlays_Composed_Fix">Una superposición dibujada sobre un juego sin bordes puede forzar la composición de DWM. Desactiva las superposiciones que no necesites y vuelve a capturar.</sys:String>
+    <sys:String x:Key="Audit_Overlays_Info_Last">{0}. Solo es un problema si una captura de frames muestra composición de DWM; tu última captura usó {1}.</sys:String>
+    <sys:String x:Key="Audit_Overlays_Info_None">{0}. Solo es un problema si una captura de frames muestra composición de DWM; usa Análisis de frames para comprobarlo.</sys:String>
+    <sys:String x:Key="Audit_Overlays_None">No se está ejecutando ninguna superposición conocida.</sys:String>
+    <sys:String x:Key="Audit_Overlays_Running">En ejecución: {0}</sys:String>
+    <sys:String x:Key="Audit_PowerPlan_Fix">Cambia a Equilibrado. Alto rendimiento / Máximo rendimiento impiden que el controlador de AMD aparque núcleos.</sys:String>
+    <sys:String x:Key="Audit_PowerPlan_Ok">Equilibrado: necesario para que el controlador V-Cache aparque el CCD de frecuencia.</sys:String>
+    <sys:String x:Key="Audit_VCacheDefault">DefaultType = {0} (documentado por la comunidad: 0 = preferir el CCD de frecuencia para lo que no es juego, 1 = preferir el CCD de caché). Los juegos detectados se siguen enviando al CCD de caché.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Missing">amd3dvcacheSvc no está instalado.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Missing_Fix">Instala el controlador de chipset AMD más reciente (instalación completa) para que los juegos vayan al CCD con V-Cache.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Ok">amd3dvcacheSvc está en ejecución.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Stopped">amd3dvcacheSvc está instalado pero no se está ejecutando.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Stopped_Fix">Pon el servicio en Automático e inícialo, o reinstala el controlador de chipset AMD.</sys:String>
+    <sys:String x:Key="Audit_Vbs_Default">VBS: valor predeterminado de Windows</sys:String>
+    <sys:String x:Key="Audit_Vbs_Fix">Función de seguridad; puede costar un pequeño porcentaje en algunos juegos. Déjala activada salvo que hayas medido una diferencia (Seguridad de Windows &gt; Seguridad del dispositivo &gt; Aislamiento del núcleo).</sys:String>
+    <sys:String x:Key="Audit_Vbs_Off">VBS desactivado</sys:String>
+    <sys:String x:Key="Audit_Vbs_On">VBS activado</sys:String>
+    <sys:String x:Key="Audit_Windowed_Fix">Configuración &gt; Sistema &gt; Pantalla &gt; Gráficos &gt; Configuración avanzada de gráficos &gt; Activado.</sys:String>
+    <sys:String x:Key="Audit_Windows_Default">Valor predeterminado de Windows.</sys:String>
+    <sys:String x:Key="Ccd_Frequency">CCD de frecuencia</sys:String>
+    <sys:String x:Key="Ccd_N">CCD {0}</sys:String>
+    <sys:String x:Key="Ccd_VCache">CCD con V-Cache</sys:String>
+    <sys:String x:Key="Import_Reject_Bg_Null">falta la lista de Apps en segundo plano (null)</sys:String>
+    <sys:String x:Key="Import_Reject_Empty">el archivo está vacío</sys:String>
+    <sys:String x:Key="Import_Reject_Games_Null">falta la lista de Juegos (null)</sys:String>
+    <sys:String x:Key="Import_Reject_Invalid">su contenido no es válido ({0})</sys:String>
+    <sys:String x:Key="Import_Reject_Newer">lo escribió una versión más nueva (versión de configuración {0})</sys:String>
+    <sys:String x:Key="Import_Reject_No_Games">no contiene juegos</sys:String>
+    <sys:String x:Key="Import_Reject_NotJson">no es un archivo de configuración válido ({0})</sys:String>
+    <sys:String x:Key="Topo_Summary_Dual">{0} - CCD con V-Cache: CPUs {1} ({2} MB L3), CCD de frecuencia: CPUs {3} ({4} MB L3)</sys:String>
+    <sys:String x:Key="Topo_Summary_NotAmd">{0} - no es una CPU AMD Ryzen X3D (sin 3D V-Cache), fijación desactivada.</sys:String>
+    <sys:String x:Key="Topo_Summary_Single">{0} - X3D de un solo CCD ({1} MB L3): todos los núcleos ya tienen V-Cache, no hace falta fijar apps.</sys:String>
+    <sys:String x:Key="Topo_Summary_Symmetric">{0} - V-Cache en los {1} CCD ({2} MB L3 cada uno): todos los núcleos ya tienen V-Cache, no hace falta fijar apps.</sys:String>
+    <sys:String x:Key="Topo_Summary_Unsupported">{0} - {1} dominio(s) L3: no es una CPU X3D de dos CCD, fijación desactivada.</sys:String>
+    <sys:String x:Key="Word_Unknown">desconocido</sys:String>
+    <sys:String x:Key="Word_Unknown_Cap">Desconocido</sys:String>
+    <sys:String x:Key="Ab_Metric_01_Low">Mínimo 0.1%</sys:String>
+    <sys:String x:Key="Ab_Metric_1_Low">Mínimo 1%</sys:String>
+    <sys:String x:Key="Ab_Metric_Avg_Fps">FPS promedio</sys:String>
+    <sys:String x:Key="Ab_Metric_Cpu_Busy">CPU ocupada</sys:String>
+    <sys:String x:Key="Ab_Metric_Frame_Time">Tiempo de frame</sys:String>
+    <sys:String x:Key="Ab_Metric_Gpu_Busy">GPU ocupada</sys:String>
+    <sys:String x:Key="Ab_Metric_Latency">Latencia de pantalla</sys:String>
+    <sys:String x:Key="Ab_Problem_Not_Paused">no se pudo volver a pausar la protección</sys:String>
+    <sys:String x:Key="Ab_Problem_Not_Resumed">no se pudo volver a activar la protección</sys:String>
+    <sys:String x:Key="Ab_Problem_Still_Pausing">la protección todavía se está pausando (se están restaurando apps)</sys:String>
+    <sys:String x:Key="Ab_Restore_Warning">AVISO: no se pudo dejar la protección como estaba ({0}). Revisa el Panel.</sys:String>
+    <sys:String x:Key="Ab_Resume_After_Pause">La protección se vuelve a activar en cuanto termine la pausa anterior.</sys:String>
+    <sys:String x:Key="Ab_Verdict_Better">mejor</sys:String>
+    <sys:String x:Key="Ab_Verdict_Same">igual</sys:String>
+    <sys:String x:Key="Ab_Verdict_Worse">peor</sys:String>
+    <sys:String xml:space="preserve" x:Key="About_Portable_Suffix">  |  modo portátil</sys:String>
+    <sys:String xml:space="preserve" x:Key="About_Version_Line">Versión {0}  |  por {1}  |  Licencia MIT</sys:String>
+    <sys:String x:Key="Audit_Status_Fail">FALLO</sys:String>
+    <sys:String x:Key="Audit_Status_Info">INFO</sys:String>
+    <sys:String x:Key="Audit_Status_Ok">OK</sys:String>
+    <sys:String x:Key="Audit_Status_Warn">AVISO</sys:String>
+    <sys:String x:Key="Ccd_Load">{0:0}% de carga</sys:String>
+    <sys:String xml:space="preserve" x:Key="Ccd_Load_Parked">{0:0}% de carga  |  {1:0}% aparcado</sys:String>
+    <sys:String xml:space="preserve" x:Key="Ccd_Row_Label">{0}  (CPUs {1}, {2} MB L3)</sys:String>
+    <sys:String xml:space="preserve" x:Key="Fa_History_Row">{0:yyyy-MM-dd HH:mm}  {1,-24} {2,-20} {3,7:0.0} prom.  {4,7:0.0} 1%  {5,7:0.0} 0.1%</sys:String>
+    <sys:String x:Key="Fa_Label_A_Off">A: protección desactivada</sys:String>
+    <sys:String x:Key="Fa_Label_B_On">B: protección activada</sys:String>
+    <sys:String x:Key="Fa_Label_Capture">Captura</sys:String>
+    <sys:String x:Key="Fa_Label_Off">Protección desactivada</sys:String>
+    <sys:String x:Key="Fa_Label_On">Protección activada</sys:String>
+    <sys:String x:Key="History_Capture">{0} ({1:HH:mm}, {2:0} fps)</sys:String>
+    <sys:String x:Key="Msg_Restore_Left">{0} app(s) todavía no se pudieron restaurar (en uso por el juego o acceso denegado); se reintenta automáticamente.</sys:String>
+    <sys:String x:Key="Msg_Restore_Result">{0} app(s) restaurada(s) a sus núcleos originales.</sys:String>
+    <sys:String x:Key="Msg_Restore_Swept">{0} otra(s) app(s) listada(s) devuelta(s) a todos los núcleos.</sys:String>
+    <sys:String x:Key="Notif_Update_Body">X3D Core Pinner {0} está disponible (tienes la {1}). Descarga: {2}</sys:String>
+    <sys:String x:Key="Prio_Default">Predeterminado</sys:String>
+    <sys:String x:Key="Scan_None_Detected">(no se detectó ninguno)</sys:String>
+    <sys:String xml:space="preserve" x:Key="Topo_Dual_Line">CCD con V-Cache: CPUs {0} ({1} MB L3)  |  CCD de frecuencia: CPUs {2} ({3} MB L3)</sys:String>
+    <sys:String x:Key="Word_NA">n/d</sys:String>
+    <sys:String x:Key="Audit_Location_Exe_Writable">"{0}" se puede modificar sin permisos de administrador.</sys:String>
+    <sys:String x:Key="Audit_Location_Folder_Writable">La carpeta "{0}" se puede modificar sin permisos de administrador.</sys:String>
+    <!-- v1.4: language selector -->
+    <sys:String x:Key="Lbl_Language">Idioma / Language</sys:String>
+    <sys:String x:Key="Lang_Auto">Automático (idioma de Windows)</sys:String>
+    <sys:String x:Key="Lang_English">English</sys:String>
+    <sys:String x:Key="Lang_Spanish">Español</sys:String>
+    <sys:String x:Key="Msg_Language_Next_Start">El nuevo idioma se aplicará la próxima vez que inicies X3D Core Pinner.</sys:String>
+    <sys:String x:Key="Msg_Language_Save_Failed">No se pudo guardar el idioma (ver el registro). Se mantiene la configuración anterior.</sys:String>
 </ResourceDictionary>

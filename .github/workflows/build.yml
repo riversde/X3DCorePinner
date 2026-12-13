@@ -28,6 +28,11 @@ jobs:
         shell: pwsh
         run: choco install innosetup -y --no-progress
 
+      # Parse every PowerShell script and test the publish script's push guard (#31).
+      - name: Script checks
+        shell: pwsh
+        run: ./tests/Check-Scripts.ps1
+
       - name: Build, test and package (ZIP + setup.exe)
         shell: pwsh
         run: ./build.ps1 -RequireInstaller

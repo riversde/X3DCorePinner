@@ -100,10 +100,10 @@ else Console.WriteLine("SKIP  live Toolhelp snapshot (not Windows)");
 static List<(int, ushort, ulong)> L3(params (int mb, ulong mask)[] d) => d.Select(x => (x.mb, (ushort)0, x.mask)).ToList();
 var t9950x3d = CpuTopology.FromL3("9950X3D", 32, L3((96, 0x0000FFFF), (32, 0xFFFF0000), (96, 0x0000FFFF)));
 Check(t9950x3d.IsDualCcdX3D && !t9950x3d.IsSymmetricX3D && !t9950x3d.PinningNotNeeded, "9950X3D: dual-CCD X3D");
-Check(t9950x3d.VCacheCcd!.Mask == 0x0000FFFF && t9950x3d.FrequencyCcd!.Mask == 0xFFFF0000, "9950X3D: V-Cache CCD0, frequency CCD1 (duplicate L3 record ignored)");
+Check(t9950x3d.VCacheCcd?.Mask == 0x0000FFFF && t9950x3d.FrequencyCcd?.Mask == 0xFFFF0000, "9950X3D: V-Cache CCD0, frequency CCD1 (duplicate L3 record ignored)");
 Check(t9950x3d.Ccds[0].Label == "V-Cache CCD" && t9950x3d.Ccds[1].Label == "Frequency CCD", $"9950X3D labels: {t9950x3d.Ccds[0].Label} / {t9950x3d.Ccds[1].Label}");
 var tFreqFirst = CpuTopology.FromL3("7900X3D", 24, L3((32, 0x000FFF), (96, 0xFFF000)));
-Check(tFreqFirst.IsDualCcdX3D && tFreqFirst.VCacheCcd!.Mask == 0xFFF000, "V-Cache on CCD1 detected by size, not position");
+Check(tFreqFirst.IsDualCcdX3D && tFreqFirst.VCacheCcd?.Mask == 0xFFF000, "V-Cache on CCD1 detected by size, not position");
 var t9800x3d = CpuTopology.FromL3("9800X3D", 16, L3((96, 0xFFFF)));
 Check(t9800x3d.IsSingleCcdX3D && t9800x3d.PinningNotNeeded && !t9800x3d.IsDualCcdX3D && t9800x3d.Ccds[0].Label == "V-Cache CCD", "9800X3D: single-CCD X3D");
 var tSym = CpuTopology.FromL3("Symmetric X3D", 32, L3((96, 0x0000FFFF), (96, 0xFFFF0000)));
@@ -115,6 +115,24 @@ Check(!t9950x.IsDualCcdX3D && !t9950x.PinningNotNeeded && t9950x.Ccds[1].Label =
 Check(t9950x.Summary.Contains("not a dual-CCD X3D"), "9950X summary");
 var tIntel = CpuTopology.FromL3("Intel", 24, L3((36, 0xFFFFFF)));
 Check(!tIntel.IsDualCcdX3D && !tIntel.PinningNotNeeded, "single 36 MB L3: not X3D");
+// #32: a large L3 on a non-AMD CPU is not V-Cache (seen on CI: 260 MB Xeon labelled "single-CCD X3D").
+var tXeon = CpuTopology.FromL3("INTEL(R) XEON(R) PLATINUM 8573C", 4, L3((260, 0xF)), "GenuineIntel");
+Check(!tXeon.IsSingleCcdX3D && !tXeon.PinningNotNeeded && !tXeon.IsDualCcdX3D && !tXeon.Ccds[0].IsVCache && tXeon.Ccds[0].Label == "CCD 0",
+      "#32: Intel CPU with 260 MB L3 is not single-CCD X3D, neutral label");
+Check(!tXeon.Summary.Contains("X3D (") && !tXeon.Summary.Contains("V-Cache on") && tXeon.Summary.Contains("not an AMD"), "#32 Intel summary: " + tXeon.Summary);
+var tIntelDual = CpuTopology.FromL3("Intel(R) Xeon(R) Gold", 32, L3((96, 0x0000FFFF), (32, 0xFFFF0000)), "GenuineIntel");
+Check(!tIntelDual.IsDualCcdX3D && tIntelDual.VCacheCcd == null && tIntelDual.Ccds.All(c => !c.IsVCache && !c.IsFrequency),
+      "#32: Intel with a 96/32 MB L3 split is never dual-CCD X3D (no pinning, no V-Cache/Frequency labels)");
+var tXeonSym = CpuTopology.FromL3("Intel(R) Xeon(R)", 32, L3((128, 0x0000FFFF), (128, 0xFFFF0000)), "GenuineIntel");
+Check(!tXeonSym.IsSymmetricX3D && !tXeonSym.PinningNotNeeded, "#32: Intel with two large L3 domains is not symmetric X3D");
+Check(CpuTopology.FromL3("AMD Ryzen 9 9950X3D 16-Core Processor", 32, L3((96, 0x0000FFFF), (32, 0xFFFF0000)), "AuthenticAMD").IsDualCcdX3D,
+      "#32: AuthenticAMD 9950X3D is still dual-CCD X3D");
+Check(!CpuTopology.IsAmdOrUnknownCpu(null, "Intel(R) Core(TM) i9-14900K") && CpuTopology.IsAmdOrUnknownCpu(null, "AMD Ryzen 7 9800X3D")
+      && CpuTopology.IsAmdOrUnknownCpu(null, "Unknown CPU") && CpuTopology.IsAmdOrUnknownCpu("authenticamd", "x")
+      && !CpuTopology.IsAmdOrUnknownCpu("GenuineIntel", "AMD in name but Intel vendor"),
+      "#32: vendor decides when known; name otherwise; unknown stays possibly-AMD (never switches pinning off on a real X3D)");
+var tUnknownVendor = CpuTopology.FromL3("Intel(R) Xeon(R) Platinum", 4, L3((260, 0xF)));
+Check(!tUnknownVendor.IsSingleCcdX3D, "#32: no vendor string but an Intel name: not X3D");
 Check(!CpuTopology.FromL3("32+64", 32, L3((32, 0x0000FFFF), (64, 0xFFFF0000))).IsDualCcdX3D, "unequal small caches (32/64 MB): not dual-CCD X3D");
 var t96x128 = CpuTopology.FromL3("96+128", 32, L3((96, 0x0000FFFF), (128, 0xFFFF0000)));
 Check(!t96x128.IsDualCcdX3D && t96x128.IsSymmetricX3D, "unequal large caches (96/128 MB): V-Cache everywhere, no pinning");
@@ -195,6 +213,66 @@ int recovered = engB.RecoverFromJournal();
 Check(reused.Mask == 0xF0 && src[11].Mask == ALL, "crash recovery restored original masks");
 Check(src[50].Mask == 0x000000FF, "crash recovery leaves processes changed since then alone");
 Check(recovered == 2 && !journal.Exists, $"recovery count {recovered}, journal consumed");
+
+// Review v1.4 B1: CPU identity matrix. Every AMD case (including odd or missing registry data)
+// must still pin and restore normally and never open the game's child; positively identified
+// other makers are not X3D (the startup gate keeps the engine off, so nothing is opened).
+{
+    (bool Dual, ulong During, ulong After, int ChildOpens) RunIdentity(string name, string? vendor)
+    {
+        var t = CpuTopology.FromL3(name, 32, L3((96, 0x0000FFFF), (32, 0xFFFF0000)), vendor);
+        var s = new FakeSource();
+        s.Add(300, 1, "Game", 0xFFFFFFFF);
+        s.Add(301, 300, "chrome", 0xFFFFFFFF);     // started by the game: excluded
+        s.Add(310, 1, "chrome", 0xF);              // listed background app with a custom mask
+        if (!t.IsDualCcdX3D) return (false, s[310].Mask, s[310].Mask, s[301].OpenCalls);
+        var j = new PinJournal(Path.Combine(Path.GetTempPath(), $"x3d-corecheck-{Guid.NewGuid():N}", "pinned.json"));
+        var c = new AppConfig { Games = new() { "game.exe" }, BackgroundApps = new() { "chrome.exe" } };
+        c.Normalize();
+        var e = new PinningEngine(t, c, s, j) { GameSettleDelay = TimeSpan.Zero };
+        e.Tick(CancellationToken.None);
+        ulong during = s[310].Mask;
+        s.Remove(300);
+        e.Tick(CancellationToken.None);
+        return (true, during, s[310].Mask, s[301].OpenCalls);
+    }
+    var amdCases = new (string Name, string? Vendor)[]
+    {
+        ("AMD Ryzen 9 9950X3D 16-Core Processor", "AuthenticAMD"), ("AMD Ryzen 9 7950X3D 16-Core Processor", null),
+        ("Ryzen 9 9950X3D", null), ("Unknown CPU", null), ("AMD Ryzen 9 9950X3D", "Unknown"), ("AMD Ryzen 9 9950X3D", "AMD"),
+        ("Ryzen 9 9950X3D via VM", null), ("amd ryzen 9 9950x3d", "garbage"), ("Unknown CPU", "Unknown"), ("", ""),
+        ("Virtual CPU via hypervisor", null),                          // "via" alone is not a vendor
+        ("AMD Ryzen 9 9950X3D on an Intel-hosted hypervisor", null)     // AMD evidence wins over another brand word
+    };
+    foreach (var (n, v) in amdCases)
+    {
+        var r = RunIdentity(n, v);
+        Check(r.Dual && r.During == 0xFFFF0000 && r.After == 0xF && r.ChildOpens == 0,
+              $"B1: '{n}' / {(v == null ? "null" : "'" + v + "'")}: dual-CCD X3D, pinned {r.During:X} then restored {r.After:X}, game child opens {r.ChildOpens}");
+    }
+    var otherCases = new (string Name, string? Vendor)[]
+    {
+        ("Intel(R) Xeon(R) Platinum 8573C", "GenuineIntel"), ("Hygon C86 7285 32-core Processor", "HygonGenuine"),
+        ("AMD Ryzen 9 9950X3D", "GenuineIntel"), ("Intel(R) Core(TM) i9-14900K", null), ("intel xeon", "Unknown")
+    };
+    foreach (var (n, v) in otherCases)
+    {
+        var r = RunIdentity(n, v);
+        Check(!r.Dual && r.During == 0xF && r.After == 0xF && r.ChildOpens == 0,
+              $"B1: '{n}' / {(v == null ? "null" : "'" + v + "'")}: not X3D, nothing changed");
+    }
+    // F2: matching must not depend on the current culture (Turkish dotless i).
+    var prevCulture = System.Globalization.CultureInfo.CurrentCulture;
+    try
+    {
+        System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("tr-TR");
+        // "intel core" only matches through the Intel word ("xeon" would hide a culture bug).
+        Check(!CpuTopology.IsAmdOrUnknownCpu(null, "intel core i9-14900k") && !CpuTopology.IsAmdOrUnknownCpu(null, "INTEL CORE I9")
+              && !CpuTopology.IsAmdOrUnknownCpu("genuineintel", "x") && CpuTopology.IsAmdOrUnknownCpu(null, "amd ryzen 9 9950x3d"),
+              "F2: CPU identity is culture-invariant (tr-TR)");
+    }
+    finally { System.Globalization.CultureInfo.CurrentCulture = prevCulture; }
+}
 Check(engB.RecoverFromJournal() == 0, "second recovery is a no-op");
 
 // Journal: PID reuse guard + corrupt file
@@ -1180,6 +1258,89 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
         var dyn = System.Text.RegularExpressions.Regex.Matches(mw, @"\{DynamicResource ([A-Za-z0-9_]+)\}").Select(m => m.Groups[1].Value).Distinct().ToList();
         var missing = dyn.Where(k => !en.Contains(k) && !other.Contains(k)).ToList();
         Check(missing.Count == 0, "UI: every DynamicResource in MainWindow resolves" + (missing.Count > 0 ? " (" + string.Join(", ", missing) + ")" : ""));
+
+        // #30: every Ui.L("Key") used by the app exists in English.
+        var uiKeys = Directory.EnumerateFiles(ui, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar))
+            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"Ui\.L\(\s*""([A-Za-z0-9_]+)""").Select(m => m.Groups[1].Value))
+            .Distinct().ToList();
+        var uiMissing = uiKeys.Where(k => !en.Contains(k)).ToList();
+        Check(uiKeys.Count > 50 && uiMissing.Count == 0, $"#30: every Ui.L key exists in Strings.en.xaml ({uiKeys.Count} keys)" + (uiMissing.Count > 0 ? " missing: " + string.Join(", ", uiMissing) : ""));
+
+        // #30: core text keys - CoreText.T / T / S / Reject("Key", "English", ...) in the core library.
+        // Each key must exist in en with exactly the English written in the code, and in es.
+        static Dictionary<string, string> Values(string file) =>
+            System.Xml.Linq.XDocument.Load(file).Root!.Elements()
+                .Where(e => e.Name.LocalName == "String")
+                .ToDictionary(e => (string)e.Attribute(System.Xml.Linq.XName.Get("Key", "http://schemas.microsoft.com/winfx/2006/xaml"))!, e => e.Value);
+        var enV = Values(Path.Combine(ui, "Resources", "Strings.en.xaml"));
+        var esV = Values(Path.Combine(ui, "Resources", "Strings.es.xaml"));
+        var coreRx = new System.Text.RegularExpressions.Regex(@"(?:\bT|\bS|\bReject)\(\s*""([A-Za-z0-9_]+)""\s*,\s*(@?)""((?:[^""\\]|\\.|"""")*)""");
+        var coreKeys = new Dictionary<string, string>();
+        var coreProblems = new List<string>();
+        foreach (var coreFile in Directory.EnumerateFiles(Path.Combine(root, "src", "X3DCorePinner.Core"), "*.cs"))
+        {
+            string code = string.Join("\n", File.ReadAllLines(coreFile).Where(l => !l.TrimStart().StartsWith("//")));
+            foreach (System.Text.RegularExpressions.Match m in coreRx.Matches(code))
+            {
+                string key = m.Groups[1].Value, text = m.Groups[3].Value;
+                text = m.Groups[2].Value == "@" ? text.Replace("\"\"", "\"") : text.Replace("\\\"", "\"").Replace("\\\\", "\\");
+                if (coreKeys.TryGetValue(key, out var prev) && prev != text) coreProblems.Add($"{key}: two different English texts");
+                coreKeys[key] = text;
+            }
+        }
+        foreach (var (key, text) in coreKeys)
+        {
+            if (!enV.TryGetValue(key, out var e)) coreProblems.Add($"{key}: missing in en");
+            else if (e != text) coreProblems.Add($"{key}: en differs from code ('{e}' vs '{text}')");
+            if (!esV.ContainsKey(key)) coreProblems.Add($"{key}: missing in es");
+        }
+        Check(coreKeys.Count > 60 && coreProblems.Count == 0, $"#30: core text keys present in en (same English) and es ({coreKeys.Count} keys)" +
+              (coreProblems.Count > 0 ? ": " + string.Join("; ", coreProblems.Take(5)) : ""));
+
+        // #30: same placeholders ({0}, {1}, ...) in both languages, so string.Format never fails or drops a value.
+        static string Ph(string v) => string.Join(",", System.Text.RegularExpressions.Regex.Matches(v, @"\{(\d+)").Select(m => m.Groups[1].Value).Distinct().OrderBy(x => x));
+        var phBad = enV.Keys.Where(k => esV.TryGetValue(k, out var sv) && Ph(enV[k]) != Ph(sv)).ToList();
+        Check(phBad.Count == 0, "#30: en/es placeholders match for every key" + (phBad.Count > 0 ? " (" + string.Join(", ", phBad) + ")" : ""));
+
+        // Review v1.4 F4: every template is a valid composite format (braces, alignment, format
+        // specifiers) for as many arguments as its highest placeholder index needs.
+        var fmtBad = new List<string>();
+        foreach (var (lang, vals) in new[] { ("en", enV), ("es", esV) })
+            foreach (var (k, v) in vals)
+            {
+                try { System.Text.CompositeFormat.Parse(v); }      // every entry, with or without placeholders
+                catch (FormatException) { fmtBad.Add($"{lang}:{k} (syntax)"); continue; }
+                var holes = System.Text.RegularExpressions.Regex.Matches(v, @"\{(\d+)(?:,-?\d+)?(?::([^}]*))?\}");
+                if (holes.Count == 0) continue;
+                int max = holes.Select(m => int.Parse(m.Groups[1].Value)).Max();
+                // Each argument gets the type its format specifier expects: date/time letters -> DateTime, else a number.
+                var fmtArgs = new object[max + 1];
+                for (int i = 0; i <= max; i++) fmtArgs[i] = 1.5;
+                foreach (System.Text.RegularExpressions.Match m in holes)
+                    if (System.Text.RegularExpressions.Regex.IsMatch(m.Groups[2].Value, "[yMdHhms]")) fmtArgs[int.Parse(m.Groups[1].Value)] = DateTime.Now;
+                try { string.Format(System.Globalization.CultureInfo.InvariantCulture, v, fmtArgs); }
+                catch (FormatException) { fmtBad.Add($"{lang}:{k}"); }
+            }
+        Check(fmtBad.Count == 0, "F4: every en/es template is a valid format string" + (fmtBad.Count > 0 ? " (" + string.Join(", ", fmtBad) + ")" : ""));
+
+        // #30: with the Spanish strings installed, the screen text is Spanish and the log text stays English.
+        try
+        {
+            CoreText.Lookup = k => esV.TryGetValue(k, out var v) ? v : null;
+            var tEs = CpuTopology.FromL3("AMD Ryzen 9 9950X3D", 32, L3((96, 0x0000FFFF), (32, 0xFFFF0000)), "AuthenticAMD");
+            Check(tEs.Summary.Contains("Frequency CCD") && tEs.DisplaySummary.Contains("CCD de frecuencia") && tEs.Ccds[1].Label == "CCD de frecuencia",
+                  "#30: DisplaySummary/labels translated, Summary (log) stays English");
+            AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"ConfigVersion\":99}", out var rEn, out var rEs);
+            Check(rEn.Contains("newer") && rEs.Contains("más nueva") && rEs.Contains("99"), $"#30: import reason English for the log, Spanish on screen ({rEs})");
+            var ov = SystemAudit.OverlayItem(new[] { "Discord" }, null);
+            Check(ov.Name == "Apps de superposición / captura" && ov.Detail.StartsWith("En ejecución: Discord"), "#30: audit rows use the UI language: " + ov.Detail);
+            CoreText.Lookup = k => k == "Ccd_N" ? "CCD {0} {1}" : null;   // broken translation (extra placeholder)
+            Check(CpuTopology.FromL3("x", 32, L3((32, 0xF))).Ccds[0].Label == "CCD 0", "#30: a broken translation falls back to English instead of throwing");
+            CoreText.Lookup = k => k == "Ccd_VCache" ? "CCD {3}" : null;   // placeholder in a no-argument text
+            Check(CpuTopology.FromL3("AMD x", 32, L3((96, 0xF))).Ccds[0].Label == "V-Cache CCD", "F4: a no-argument translation with a placeholder falls back to English");
+        }
+        finally { CoreText.Lookup = null; }
     }
 }
 
