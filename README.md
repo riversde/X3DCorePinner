@@ -89,7 +89,7 @@ Use **Frame analysis > A/B: protection off vs on** in a real match: it captures 
 
 **Why admin rights?** Windows requires them to change the affinity of processes you did not start from this app (for example services like RGB software).
 
-**Where are settings stored?** In portable mode (the release ZIP ships with `portable.flag`), in a `Data` folder next to the exe. Delete `portable.flag` to use `%APPDATA%\X3DCorePinner` and `%LOCALAPPDATA%\X3DCorePinner` instead.
+**Where are settings stored?** In portable mode (the release ZIP ships with `portable.flag`), in a `Data` folder next to the exe. Delete `portable.flag` to use `%APPDATA%\X3DCorePinner` and `%LOCALAPPDATA%\X3DCorePinner` instead. What the app stores, for how long, and how to delete it: [PRIVACY.md](PRIVACY.md).
 
 **Windows SmartScreen warns about the exe.** Releases are not code-signed yet. Verify the SHA-256 published with each release, or build it yourself.
 
