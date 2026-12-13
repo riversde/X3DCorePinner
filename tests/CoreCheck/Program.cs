@@ -1166,6 +1166,14 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
                         && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
             .SelectMany(Keys).ToHashSet();
         var clash = en.Union(es).Intersect(other).OrderBy(k => k).ToList();
+        // Version: core assembly (shown in About and the log), app assembly and manifest must agree.
+        string V(string rel, string pattern) =>
+            System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(root, rel)), pattern).Groups[1].Value;
+        string vApp = V(Path.Combine("src", "X3DCorePinner", "X3DCorePinner.csproj"), "<Version>([^<]+)</Version>");
+        string vCore = V(Path.Combine("src", "X3DCorePinner.Core", "X3DCorePinner.Core.csproj"), "<Version>([^<]+)</Version>");
+        string vManifest = V(Path.Combine("src", "X3DCorePinner", "app.manifest"), "assemblyIdentity[^>]*version=\"([0-9.]+)\"");
+        Check(vApp.Length > 0 && vApp == vCore && vManifest.StartsWith(vApp),
+              $"Version: app {vApp}, core {vCore}, manifest {vManifest} agree");
         Check(clash.Count == 0, "UI: no string key shadows a theme/style key" + (clash.Count > 0 ? " (" + string.Join(", ", clash) + ")" : ""));
         Check(en.SetEquals(es), $"UI: English and Spanish string keys match ({en.Count}/{es.Count})");
         string mw = File.ReadAllText(Path.Combine(ui, "MainWindow.xaml"));

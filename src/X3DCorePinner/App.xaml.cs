@@ -541,6 +541,21 @@ namespace X3DCorePinner
                 if (_window == null) throw new InvalidOperationException("the main window was not created");
                 await _window.SmokeVisitAllTabsAsync();
                 await Task.Delay(500);
+
+                // The version shown in About / the log comes from the core assembly: it must match the app.
+                string uiVersion = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "?";
+                if (AppInfo.Version != uiVersion)
+                    throw new InvalidOperationException($"version mismatch: core {AppInfo.Version}, app {uiVersion}");
+                Log.Info($"SMOKE: version {AppInfo.Version} (core and app match).");
+
+                // #8 on real Windows: the WMI process-start subscription must start (CI runners have no
+                // dual-CCD X3D, so the engine never starts it there by itself).
+                using (var probe = new WmiProcessStartSource())
+                {
+                    probe.Start();
+                    if (!probe.IsAvailable) throw new InvalidOperationException("WMI process-start subscription could not be started");
+                    Log.Info("SMOKE: event-driven pinning source started.");
+                }
             }
             catch (Exception ex)
             {

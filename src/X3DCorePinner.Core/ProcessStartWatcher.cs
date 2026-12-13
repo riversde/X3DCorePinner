@@ -42,11 +42,9 @@ public sealed class WmiProcessStartSource : IProcessStartSource
         try
         {
             if (!OperatingSystem.IsWindows()) return;
-            var options = new System.Management.ConnectionOptions
-            {
-                Locale = "en-US" // ProcessName must be comparable regardless of the UI language
-            };
-            var scope = new System.Management.ManagementScope(@"\\.\root\cimv2", options);
+            // No Locale: WMI expects "MS_<LCID>" there and rejects other forms with "Invalid
+            // parameter" (1.3.0 test build). ProcessName is the image file name, never localized.
+            var scope = new System.Management.ManagementScope(@"\\.\root\cimv2");
             scope.Connect();
             var query = new System.Management.WqlEventQuery("SELECT ProcessName, ProcessID FROM Win32_ProcessStartTrace");
             _scope = scope;
