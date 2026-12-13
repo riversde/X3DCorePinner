@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (1.4.0)
+## 1.4.0 - 2026-12-12
 Spanish UI mostly completed, Intel CPU label fix, safer publish script.
 
 - **New: language selector.** Settings on the Dashboard has *Language / Idioma*: Automatic (Windows language), English or Español. The choice is saved right away and used the next time the app starts. If it cannot be saved, the previous setting is kept and a message says so.
