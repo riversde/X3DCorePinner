@@ -240,7 +240,9 @@ Check(recovered == 2 && !journal.Exists, $"recovery count {recovered}, journal c
     {
         ("AMD Ryzen 9 9950X3D 16-Core Processor", "AuthenticAMD"), ("AMD Ryzen 9 7950X3D 16-Core Processor", null),
         ("Ryzen 9 9950X3D", null), ("Unknown CPU", null), ("AMD Ryzen 9 9950X3D", "Unknown"), ("AMD Ryzen 9 9950X3D", "AMD"),
-        ("Ryzen 9 9950X3D via VM", null), ("amd ryzen 9 9950x3d", "garbage"), ("Unknown CPU", "Unknown"), ("", "")
+        ("Ryzen 9 9950X3D via VM", null), ("amd ryzen 9 9950x3d", "garbage"), ("Unknown CPU", "Unknown"), ("", ""),
+        ("Virtual CPU via hypervisor", null),                          // "via" alone is not a vendor
+        ("AMD Ryzen 9 9950X3D on an Intel-hosted hypervisor", null)     // AMD evidence wins over another brand word
     };
     foreach (var (n, v) in amdCases)
     {

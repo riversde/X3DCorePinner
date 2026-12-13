@@ -194,14 +194,18 @@ public sealed class CpuTopology
         "Geode by NSC", "Vortex86 SoC", "Qualcomm Technologies Inc", "ARM Limited", "Apple"
     };
 
+    // Name patterns match an upper-cased (ToUpperInvariant) name, case-sensitively: no regex casing
+    // rules are involved, so the result cannot depend on the culture the app starts under
+    // (a Turkish culture lower-cases "I" to a dotless i - review v1.4 F2).
+
     /// <summary>Whole words in a CPU name that identify another maker (no ambiguous words like "via").</summary>
     private static readonly System.Text.RegularExpressions.Regex NonAmdName = new(
-        @"\b(Intel|Xeon|Pentium|Celeron|Qualcomm|Snapdragon|Hygon|Zhaoxin|Ampere|Apple)\b",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        @"\b(INTEL|XEON|PENTIUM|CELERON|QUALCOMM|SNAPDRAGON|HYGON|ZHAOXIN|AMPERE|APPLE)\b",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex AmdName = new(
-        @"\b(AMD|Ryzen|Threadripper|EPYC)\b|X3D\b",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        @"\b(AMD|RYZEN|THREADRIPPER|EPYC)\b|X3D\b",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
     /// False only when the CPU is positively identified as another maker. In order:
@@ -217,7 +221,7 @@ public sealed class CpuTopology
         if (v.Equals("AuthenticAMD", StringComparison.OrdinalIgnoreCase)) return true;
         foreach (var other in NonAmdVendors)
             if (v.Equals(other, StringComparison.OrdinalIgnoreCase)) return false;
-        string n = name ?? "";
+        string n = (name ?? "").ToUpperInvariant();
         if (AmdName.IsMatch(n)) return true;
         if (NonAmdName.IsMatch(n)) return false;
         return true;
