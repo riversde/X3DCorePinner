@@ -64,19 +64,29 @@ public static class CommandLine
                         Log.Warn("Uninstall cleanup: the running instance did not exit in time. Its apps and %ProgramData% data were left alone.");
                         return 1;
                     }
-                    if (!RestoreAll())
+                    // Hold ownership across restore AND deletion so a starting instance cannot
+                    // create a new journal in between.
+                    using (var owner = OwnershipLock.TryAcquire(OwnerWait))
                     {
-                        // Unresolved restores are still in the journal: keep it so a reinstall (or a
-                        // manual --restore-all) can finish them, and say so.
-                        Log.Warn($"Uninstall cleanup incomplete: some apps could not be restored yet, so {SecureFolder.ProtectedRoot} (crash journal) was kept. Run --restore-all later or reboot.");
-                        return 1;
+                        if (owner == null)
+                        {
+                            Log.Warn("Uninstall cleanup: another X3D Core Pinner process is changing apps right now. Apps and %ProgramData% data were left alone.");
+                            return 1;
+                        }
+                        if (!RestoreAllOffline())
+                        {
+                            // Unresolved restores are still in the journal: keep it so a reinstall (or a
+                            // manual --restore-all) can finish them, and say so.
+                            Log.Warn($"Uninstall cleanup incomplete: some apps could not be restored yet, so {SecureFolder.ProtectedRoot} (crash journal) was kept. Run --restore-all later or reboot.");
+                            return 1;
+                        }
+                        try
+                        {
+                            if (Directory.Exists(SecureFolder.ProtectedRoot))
+                                Directory.Delete(SecureFolder.ProtectedRoot, recursive: true);
+                        }
+                        catch (Exception ex) { Log.Warn($"Could not delete {SecureFolder.ProtectedRoot}: {ex.Message}"); }
                     }
-                    try
-                    {
-                        if (Directory.Exists(SecureFolder.ProtectedRoot))
-                            Directory.Delete(SecureFolder.ProtectedRoot, recursive: true);
-                    }
-                    catch (Exception ex) { Log.Warn($"Could not delete {SecureFolder.ProtectedRoot}: {ex.Message}"); }
                     Log.Ok("Uninstall cleanup finished.");
                     return 0;
             }
@@ -115,12 +125,27 @@ public static class CommandLine
             }
         }
 
+        using var owner = OwnershipLock.TryAcquire(OwnerWait);
+        if (owner == null)
+        {
+            Log.Warn("--restore-all: another X3D Core Pinner process is changing apps right now (starting up or running a command). Try again in a moment.");
+            return false;
+        }
+        return RestoreAllOffline();
+    }
+
+    /// <summary>How long a headless command waits for the process-change lock.</summary>
+    private static readonly TimeSpan OwnerWait = TimeSpan.FromSeconds(30);
+
+    /// <summary>Exact recovery + emergency sweep. The caller must hold the <see cref="OwnershipLock"/>.</summary>
+    private static bool RestoreAllOffline()
+    {
         var topo = CpuTopology.Detect();
         var journal = PinJournal.CreateDefault();
         using var engine = new PinningEngine(topo, AppConfig.Load(), journal: journal);
         engine.RecoverFromJournal();
         if (topo.IsDualCcdX3D) engine.RestoreAllByName();
-        return engine.PendingRestoreCount == 0 && !journal.Exists;
+        return engine.PendingRestoreCount == 0 && !engine.HasUnresolvedJournal && !journal.Exists;
     }
 
     /// <summary>

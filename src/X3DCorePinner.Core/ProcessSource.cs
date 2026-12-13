@@ -6,9 +6,16 @@ using Microsoft.Win32.SafeHandles;
 
 namespace X3DCorePinner.Core;
 
-/// <summary>One running process from a Toolhelp snapshot (no handle opened).</summary>
+/// <summary>One running process from a system snapshot (no handle opened).</summary>
 /// <param name="Name">Image name without ".exe" (e.g. "chrome", "Battle.net").</param>
-public sealed record ProcEntry(int Pid, int ParentPid, string Name);
+/// <param name="CreateTime">
+/// Creation time (FILETIME, UTC) returned WITH the enumeration, or 0 if the snapshot source
+/// cannot provide it. With the PID it identifies exactly the process instance that was listed.
+/// </param>
+public sealed record ProcEntry(int Pid, int ParentPid, string Name, long CreateTime = 0);
+
+/// <summary>Query-only facts about a running process.</summary>
+public readonly record struct ProcessQuery(long StartTime, ulong Affinity);
 
 /// <summary>An opened process: just enough to read/change affinity and priority.</summary>
 public interface IProcessHandle : IDisposable
@@ -41,6 +48,12 @@ public interface IProcessSource
     /// cannot be queried. Used to detect a PID that now belongs to a different process.
     /// </summary>
     long? GetStartTime(int pid);
+
+    /// <summary>
+    /// Creation time and current affinity using query-only access (never set rights), or null if
+    /// the process exited or cannot be queried.
+    /// </summary>
+    ProcessQuery? Query(int pid);
 
     /// <summary>
     /// Open a process for query + set-information. Returns null if the process no longer
@@ -101,14 +114,19 @@ public sealed class ProcessSnapshot
     }
 
     /// <summary>
-    /// True if an opened handle can be the process listed under that PID in this snapshot:
-    /// a process created after the snapshot was taken is a PID-reuse replacement.
+    /// True if an opened handle is exactly the process listed under <paramref name="pid"/> in this
+    /// snapshot. With an enumeration-bound creation time (Windows: NtQuerySystemInformation) the
+    /// handle's creation time must be EQUAL to it - any replacement, earlier or later, is rejected.
+    /// Without one (fallback source) a process created at or after the snapshot time is rejected.
     /// </summary>
-    /// <remarks>
-    /// Equality is rejected too (conservative). This is a plausibility bound, not an identity
-    /// binding: Toolhelp does not return creation times with the enumeration.
-    /// </remarks>
-    public bool IsSameInstance(IProcessHandle h) => h.StartTime != 0 && h.StartTime < TakenAt;
+    public bool IsSameInstance(int pid, IProcessHandle h)
+    {
+        if (h.StartTime == 0 || ByPid(pid) is not { } e) return false;
+        return e.CreateTime != 0 ? h.StartTime == e.CreateTime : h.StartTime < TakenAt;
+    }
+
+    /// <summary>True if every entry carries an enumeration-bound creation time.</summary>
+    public bool HasCreateTimes => _byPid.Count > 0 && _byPid.Values.All(e => e.CreateTime != 0 || e.Pid <= 4);
 
     /// <summary>PID -> parent PID (input for <see cref="ProcessTree.Descendants"/>).</summary>
     public IReadOnlyDictionary<int, int> ParentOf { get; }
@@ -123,8 +141,9 @@ public sealed class ProcessSnapshot
 }
 
 /// <summary>
-/// Windows implementation: Toolhelp snapshot + OpenProcess with the minimum rights
-/// (PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION).
+/// Windows implementation: NtQuerySystemInformation snapshot (PID, parent, name AND creation
+/// time in one call; Toolhelp as fallback) + OpenProcess with the minimum rights
+/// (PROCESS_QUERY_LIMITED_INFORMATION, plus PROCESS_SET_INFORMATION only to change a process).
 /// </summary>
 public sealed class WindowsProcessSource : IProcessSource
 {
@@ -153,7 +172,33 @@ public sealed class WindowsProcessSource : IProcessSource
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
 
-    public IReadOnlyList<ProcEntry> Snapshot() => ProcessTree.SnapshotEntries();
+    /// <summary>True if the last snapshot came from the Toolhelp fallback (no creation times).</summary>
+    public bool UsedFallback { get; private set; }
+
+    public IReadOnlyList<ProcEntry> Snapshot()
+    {
+        try
+        {
+            var list = NtProcessList.Snapshot();
+            UsedFallback = false;
+            return list;
+        }
+        catch (Exception ex) when (ex is Win32Exception or EntryPointNotFoundException or DllNotFoundException)
+        {
+            if (!UsedFallback) Log.Warn($"Process snapshot with creation times failed ({ex.Message}); using Toolhelp.");
+            UsedFallback = true;
+            return ProcessTree.SnapshotEntries();
+        }
+    }
+
+    public ProcessQuery? Query(int pid)
+    {
+        using var h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h.IsInvalid) return null;
+        if (!GetProcessTimes(h, out long created, out _, out _, out _)) return null;
+        if (!GetProcessAffinityMask(h, out UIntPtr mask, out _)) return null;
+        return new ProcessQuery(created, mask.ToUInt64());
+    }
 
     public long CurrentTime() => DateTime.UtcNow.ToFileTimeUtc();
 
@@ -226,5 +271,76 @@ public sealed class WindowsProcessSource : IProcessSource
         }
 
         public void Dispose() => _h.Dispose();
+    }
+}
+
+/// <summary>
+/// Process list via NtQuerySystemInformation(SystemProcessInformation): one consistent kernel
+/// snapshot with PID, parent PID, image name and creation time per process (x64 layout).
+/// </summary>
+internal static class NtProcessList
+{
+    private const int SystemProcessInformation = 5;
+    private const uint STATUS_INFO_LENGTH_MISMATCH = 0xC0000004;
+
+    // SYSTEM_PROCESS_INFORMATION (x64) field offsets.
+    private const int OffNext = 0;
+    private const int OffCreateTime = 32;
+    private const int OffImageNameLength = 56;  // UNICODE_STRING.Length (bytes)
+    private const int OffImageNameBuffer = 64;  // UNICODE_STRING.Buffer
+    private const int OffPid = 80;
+    private const int OffParentPid = 88;
+
+    [DllImport("ntdll.dll")]
+    private static extern uint NtQuerySystemInformation(int infoClass, IntPtr buffer, int length, out int returnLength);
+
+    public static List<ProcEntry> Snapshot()
+    {
+        if (IntPtr.Size != 8) throw new Win32Exception(0, "NtQuerySystemInformation layout is x64-only");
+        int size = 1 << 20;
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            IntPtr buf = Marshal.AllocHGlobal(size);
+            try
+            {
+                uint status = NtQuerySystemInformation(SystemProcessInformation, buf, size, out int needed);
+                if (status == STATUS_INFO_LENGTH_MISMATCH)
+                {
+                    size = Math.Max(size * 2, needed + (64 << 10));
+                    continue;
+                }
+                if (status != 0) throw new Win32Exception(unchecked((int)status), $"NtQuerySystemInformation failed (0x{status:X8})");
+                return Parse(buf, size);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buf);
+            }
+        }
+        throw new Win32Exception(0, "NtQuerySystemInformation: process list kept growing");
+    }
+
+    private static List<ProcEntry> Parse(IntPtr buf, int size)
+    {
+        var list = new List<ProcEntry>(512);
+        int offset = 0;
+        while (true)
+        {
+            if (offset < 0 || offset + OffParentPid + 8 > size) throw new Win32Exception(0, "NtQuerySystemInformation: malformed buffer");
+            IntPtr p = buf + offset;
+            int pid = (int)Marshal.ReadInt64(p, OffPid);
+            int parent = (int)Marshal.ReadInt64(p, OffParentPid);
+            long created = Marshal.ReadInt64(p, OffCreateTime);
+            int nameBytes = (ushort)Marshal.ReadInt16(p, OffImageNameLength);
+            IntPtr namePtr = Marshal.ReadIntPtr(p, OffImageNameBuffer);
+            string name = pid == 0 ? "Idle"
+                : nameBytes > 0 && namePtr != IntPtr.Zero ? Marshal.PtrToStringUni(namePtr, nameBytes / 2) : "";
+            list.Add(new ProcEntry(pid, parent, ProcessNames.StripExe(name), created));
+            int next = Marshal.ReadInt32(p, OffNext);
+            if (next == 0) break;
+            offset += next;
+        }
+        if (list.Count == 0) throw new Win32Exception(0, "NtQuerySystemInformation returned no processes");
+        return list;
     }
 }

@@ -97,7 +97,10 @@ public sealed class PinningEngine : IDisposable
     /// <summary>A process that could not be opened/changed - not retried while the same instance lives.</summary>
     private sealed record DeniedProcess(string Name, long StartTime);
 
-    private enum RestoreOutcome { Restored, Gone, Failed }
+    private enum RestoreOutcome { Restored, Gone, Failed, Relinquished }
+
+    /// <summary>#8: an event-driven pass may only act on the process that started, within the session it was admitted in.</summary>
+    private sealed record EventScope(int Pid, long SessionGen);
 
     /// <summary>Outcome of checking one recovery entry against the live process.</summary>
     private enum RecoverOutcome { Restored, Drop, Retry }
@@ -105,6 +108,7 @@ public sealed class PinningEngine : IDisposable
     private readonly CpuTopology _topology;
     private readonly IProcessSource _source;
     private readonly PinJournal? _journal;
+    private readonly IProcessStartSource? _startSource;
     private readonly object _gate = new();      // state + collections (short holds)
     private readonly object _mutation = new();  // whole pin / restore / recovery transactions
     private readonly object _life = new();      // Start / Stop
@@ -115,6 +119,9 @@ public sealed class PinningEngine : IDisposable
     // re-applies ALL recovery checks (identity, exclusion, still exactly on the frequency CCD).
     private readonly Dictionary<int, PinJournalEntry> _unverified = new();
     private readonly HashSet<string> _deniedNamesLogged = new(StringComparer.OrdinalIgnoreCase);
+    // Apps seen putting themselves back off the frequency CCD while pinned (#24). Informational.
+    private readonly HashSet<string> _selfManaged = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _selfManagedLogged = new(StringComparer.OrdinalIgnoreCase);
     // Every PID seen in the game's process tree this session - kept even if an intermediate
     // launcher exits, so its descendants stay excluded.
     private readonly HashSet<int> _sessionGameTree = new();
@@ -126,6 +133,25 @@ public sealed class PinningEngine : IDisposable
     private volatile bool _recoveryPending;
     // True between Start and Stop. Read without locks by the loop (Stop holds _life while it waits for the loop).
     private volatile bool _running;
+
+    // #8: event-driven pinning throttle (the polling tick stays the backstop).
+    private long _lastEventPassTicks;
+    private const long EventPassMinIntervalMs = 750;
+
+    /// <summary>
+    /// Incremented at the start of every mutation section (pin pass, restore, recovery, emergency
+    /// restore). A snapshot taken before another section ran is stale: it may not list a process
+    /// that section just pinned, and pruning against it would drop that process's only restore
+    /// record. PinPass compares the value read before its snapshot and retakes it if it moved.
+    /// </summary>
+    private long _mutationSeq;
+
+    /// <summary>
+    /// Changes whenever a session starts or ends and when protection stops. An event admitted
+    /// in one session can never write in another (or after Stop): it must still match.
+    /// Guarded by _gate.
+    /// </summary>
+    private long _sessionGen;
     // Start() was called while the previous loop was still shutting down: start again once it ends.
     private bool _restartWhenStopped;
     private bool _recoveryPendingWarned;
@@ -144,12 +170,17 @@ public sealed class PinningEngine : IDisposable
 
     /// <param name="source">Process access; defaults to the real Windows implementation.</param>
     /// <param name="journal">Crash-recovery journal; null disables it (the app passes <see cref="PinJournal.CreateDefault"/>).</param>
-    public PinningEngine(CpuTopology topology, AppConfig config, IProcessSource? source = null, PinJournal? journal = null)
+    /// <param name="startSource">#8: process-start notifications for immediate pinning; null disables (the polling tick stays the backstop).</param>
+    public PinningEngine(CpuTopology topology, AppConfig config, IProcessSource? source = null, PinJournal? journal = null, IProcessStartSource? startSource = null)
     {
         _topology = topology;
         _config = config;
         _source = source ?? WindowsProcessSource.Instance;
         _journal = journal;
+        _startSource = startSource;
+        // #8: subscribed for the engine's lifetime; the handler no-ops unless a session is
+        // active, and Stop() pauses the source itself.
+        if (_startSource != null) _startSource.ProcessStarted += OnProcessStarted;
         _state = topology.IsDualCcdX3D ? EngineState.Paused : EngineState.Unsupported;
     }
 
@@ -196,6 +227,16 @@ public sealed class PinningEngine : IDisposable
     public bool HasUnresolvedJournal => _recoveryPending;
 
     public ulong TargetMask => _topology.FrequencyCcd?.Mask ?? 0;
+
+    /// <summary>
+    /// Background apps that changed their own CPU affinity back after being pinned (for example
+    /// HWiNFO64 or apps with their own affinity setting). They are left alone for the rest of the
+    /// session instead of being fought over every check.
+    /// </summary>
+    public IReadOnlyCollection<string> SelfManagedApps
+    {
+        get { lock (_gate) return _selfManaged.OrderBy(n => n).ToList(); }
+    }
 
     public IReadOnlyList<PinnedProcess> GetPinned()
     {
@@ -248,6 +289,7 @@ public sealed class PinningEngine : IDisposable
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
             _running = true;
+            _startSource?.Start();
             SetState(EngineState.Watching);
             Log.Ok($"Protection enabled. V-Cache CCD CPUs {_topology.VCacheCcd!.CpuRange}, background apps go to CPUs {_topology.FrequencyCcd!.CpuRange}.");
             _loop = Task.Run(() => LoopAsync(token));
@@ -266,7 +308,9 @@ public sealed class PinningEngine : IDisposable
         {
             _restartWhenStopped = false;
             if (_cts == null) return true;
+            lock (_gate) _sessionGen++;   // in-flight event passes are rejected from now on
             _running = false;
+            _startSource?.Stop();         // close admission before waiting (also on the timeout path)
             _cts.Cancel();
             bool finished;
             try { finished = _loop?.Wait(StopTimeout) ?? true; }
@@ -280,6 +324,7 @@ public sealed class PinningEngine : IDisposable
             _cts = null;
             _loop = null;
         }
+        // The event source was stopped above, before waiting; the subscription stays for the next Start().
         if (_topology.IsDualCcdX3D) SetState(EngineState.Paused);
         Log.Info("Protection paused.");
         return true;
@@ -323,12 +368,43 @@ public sealed class PinningEngine : IDisposable
     /// <summary>One engine step: detect the game, start/extend/end the session. Internal for self-tests.</summary>
     internal void Tick(CancellationToken token)
     {
+        long seq = Interlocked.Read(ref _mutationSeq);
         var snap = TakeSnapshot();
         string? game = FindRunningGame(snap);
         string? active;
         lock (_gate) active = _currentGame;
 
-        if (game != null && active == null)
+        if (active != null && !SameGame(game, active))
+        {
+            if (IsEligibleRunning(snap, active))
+            {
+                game = active; // overlapping games: the active session stays stable
+            }
+            else
+            {
+                // The active game is gone. Close its session (restoring its pins) BEFORE anything
+                // is done under a successor's profile (#10 handoff).
+                EndSessionIfActive(game == null ? "game exited" : $"game changed to {game}");
+                active = null;
+                if (game != null)
+                {
+                    seq = Interlocked.Read(ref _mutationSeq);
+                    snap = TakeSnapshot();
+                    game = FindRunningGame(snap);
+                }
+            }
+        }
+
+        if (game == null)
+        {
+            // Keep the exclusion tree current on every complete observation. A listed game whose
+            // profile disables protection still runs and still owns its tree; the tree is only
+            // forgotten once NO listed game runs (inside GameTree).
+            GameTree(snap);
+            return;
+        }
+
+        if (active == null)
         {
             // New session: give the game a moment to spawn, then pin (a second snapshot, by design).
             Log.Ok($"{game} detected.");
@@ -336,10 +412,12 @@ public sealed class PinningEngine : IDisposable
             if (GameSettleDelay > TimeSpan.Zero) token.WaitHandle.WaitOne(GameSettleDelay);
             if (token.IsCancellationRequested) return;
 
+            seq = Interlocked.Read(ref _mutationSeq);
             snap = TakeSnapshot();
             game = FindRunningGame(snap); // identity after the settle wait (a launcher may have handed over)
             if (game == null)
             {
+                GameTree(snap);
                 Log.Info("The game closed before protection started.");
                 return;
             }
@@ -347,22 +425,90 @@ public sealed class PinningEngine : IDisposable
             lock (_gate)
             {
                 _currentGame = game;
+                _sessionGen++;
                 _sessionStart = DateTime.Now;
                 _sessionPinnedTotal = 0;
             }
-            int pinned = PinPass(snap);
+            int pinned = PinPass(snap, seq, out bool invalidAtStart);
+            if (invalidAtStart)
+            {
+                // The game was gone (or delisted) in the snapshot the pass used: no session.
+                // Nothing was pinned, so there is nothing to restore and Protecting is not published.
+                lock (_gate) { _currentGame = null; _sessionGen++; }
+                Log.Info($"{game} is no longer running or listed; protection was not started.");
+                return;
+            }
             lock (_gate) _sessionPinnedTotal = pinned;
             SetState(EngineState.Protecting);
             SessionStarted?.Invoke(new SessionInfo(game, DateTime.Now, pinned, TimeSpan.Zero, 0));
         }
-        else if (game != null)
+        else
         {
-            int added = PinPass(snap);
+            int added = PinPass(snap, seq, out bool invalid);
+            if (invalid)
+            {
+                // Newer process information shows the session's game is gone or no longer
+                // eligible: close it now (restoring its pins); a successor starts on the next check.
+                EndSessionIfActive("game no longer running or listed");
+                return;
+            }
             if (added > 0) lock (_gate) _sessionPinnedTotal += added;
         }
-        else if (active != null)
+    }
+
+    private static bool SameGame(string? a, string? b) =>
+        a != null && b != null &&
+        string.Equals(ProcessNames.StripExe(a), ProcessNames.StripExe(b), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True while process-start notifications can pin apps immediately (#8).</summary>
+    public bool EventPinningActive => _startSource?.IsAvailable == true;
+
+    /// <summary>
+    /// Test hook (#8): the self-tests drive <see cref="Tick"/> directly instead of the watch
+    /// loop, so they mark the engine as running without starting the loop. Production code
+    /// only ever sets this through <see cref="Start"/> / <see cref="Stop"/>.
+    /// </summary>
+    internal void SetRunningForTests(bool value) => _running = value;
+
+    /// <summary>
+    /// #8: a listed background app started. Pin THAT process immediately instead of waiting for
+    /// the next tick. The pass runs under the same mutation lock as the tick, re-checks the
+    /// session it was admitted in (rejected after Stop, game exit or handoff), requires a live
+    /// eligible game in a fresh snapshot, and acts only on the notified PID. Throttled: at most one
+    /// event pass per <see cref="EventPassMinIntervalMs"/>; a throttled or missed event is left to
+    /// the polling tick (the backstop), so it is delayed by one interval, never written wrongly.
+    /// </summary>
+    private void OnProcessStarted(int pid, string name)
+    {
+        try
         {
-            EndSessionIfActive("game exited");
+            if (!_running) return;
+            EngineState st;
+            string? game;
+            long gen;
+            lock (_gate) { st = _state; game = _currentGame; gen = _sessionGen; }
+            if (st != EngineState.Protecting || game == null) return; // only during an active session
+
+            string stripped = ProcessNames.StripExe(name);
+            if (IsProtected(stripped)) return;
+            bool listed = EffectiveBackgroundApps(game).Any(a =>
+                string.Equals(ProcessNames.StripExe(a), stripped, StringComparison.OrdinalIgnoreCase));
+            if (!listed) return;
+
+            // Atomic claim of the throttle window; losers are left to the tick.
+            long now = Environment.TickCount64;
+            long last = Interlocked.Read(ref _lastEventPassTicks);
+            if (last != 0 && now - last < EventPassMinIntervalMs) return;
+            if (Interlocked.CompareExchange(ref _lastEventPassTicks, now, last) != last) return;
+
+            long seq = Interlocked.Read(ref _mutationSeq);
+            var snap = TakeSnapshot();
+            int added = PinPass(snap, seq, new EventScope(pid, gen));
+            if (added > 0) lock (_gate) _sessionPinnedTotal += added;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Event-driven pin failed: {ex.Message}");
         }
     }
 
@@ -377,6 +523,7 @@ public sealed class PinningEngine : IDisposable
             start = _sessionStart;
             total = _sessionPinnedTotal;
             _currentGame = null;
+            if (game != null) _sessionGen++;
             // The remembered game tree is NOT cleared here: a pause, emergency restore or A/B run
             // does not end the game. GameTree() forgets it once no listed game is running.
         }
@@ -385,19 +532,40 @@ public sealed class PinningEngine : IDisposable
         {
             var dur = DateTime.Now - start;
             Log.Ok($"{game} session ended ({reason}) after {dur.TotalMinutes:0} min. Restored {restored} process(es).");
-            if (_topology.IsDualCcdX3D && _running)
-                SetState(EngineState.Watching);
+            // Always publish a truthful state: a closed session is never reported as Protecting.
+            if (_topology.IsDualCcdX3D)
+                SetState(_running ? EngineState.Watching : EngineState.Paused);
             SessionEnded?.Invoke(new SessionInfo(game, start, total, dur, restored));
         }
     }
 
     // ---------------------------------------------------------------- detection
 
+    /// <summary>
+    /// The first listed game that is running AND eligible to start protection. A profile with
+    /// Protect=false keeps its game listed (and its process tree excluded, see GameTree) but
+    /// never selects it for a session (#10).
+    /// </summary>
     private string? FindRunningGame(ProcessSnapshot snap)
     {
         List<string> games;
         lock (_gate) games = _config.Games.ToList();
-        return games.FirstOrDefault(snap.HasAny);
+        return games.FirstOrDefault(g => IsEligibleRunning(snap, g));
+    }
+
+    /// <summary>
+    /// A game may hold (or start) a session only while it is listed in the CURRENT configuration,
+    /// running in the given snapshot, and its profile allows protection. All three are read from
+    /// the same config instance, so removing, resetting or importing the list ends a session.
+    /// </summary>
+    private bool IsEligibleRunning(ProcessSnapshot snap, string game)
+    {
+        AppConfig cfg;
+        lock (_gate) cfg = _config;
+        string name = ProcessNames.StripExe(game);
+        if (!cfg.Games.Any(g => string.Equals(ProcessNames.StripExe(g), name, StringComparison.OrdinalIgnoreCase))) return false;
+        if (!snap.HasAny(game)) return false;
+        return cfg.ProfileFor(game)?.Protect ?? true;
     }
 
     /// <summary>
@@ -429,6 +597,34 @@ public sealed class PinningEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// #10: background apps and lower-priority setting in effect for <paramref name="game"/>:
+    /// the global list plus the game's profile additions minus its removals; the profile's
+    /// LowerPriority override (if any) wins over the global setting.
+    /// </summary>
+    internal List<string> EffectiveBackgroundApps(string? game)
+    {
+        AppConfig cfg;
+        lock (_gate) cfg = _config;
+        var apps = cfg.BackgroundApps.ToList();
+        var prof = cfg.ProfileFor(game);
+        if (prof != null)
+        {
+            foreach (var a in prof.AddApps)
+                if (!apps.Contains(a, StringComparer.OrdinalIgnoreCase)) apps.Add(a);
+            if (prof.RemoveApps.Count > 0)
+                apps = apps.Where(a => !prof.RemoveApps.Contains(a, StringComparer.OrdinalIgnoreCase)).ToList();
+        }
+        return apps;
+    }
+
+    internal bool EffectiveLowerPriority(string? game)
+    {
+        AppConfig cfg;
+        lock (_gate) cfg = _config;
+        return cfg.ProfileFor(game)?.LowerPriority ?? cfg.LowerPriority;
+    }
+
     private bool IsListedGame(string name)
     {
         lock (_gate) return _config.Games.Any(g => string.Equals(ProcessNames.StripExe(g), name, StringComparison.OrdinalIgnoreCase));
@@ -445,12 +641,40 @@ public sealed class PinningEngine : IDisposable
     /// rewrite the journal with what actually changed. A crash at any point leaves a journal
     /// that covers every process that may have been changed.
     /// </summary>
-    private int PinPass(ProcessSnapshot snap)
+    private int PinPass(ProcessSnapshot snap, long seqAtSnapshot, EventScope? ev = null) =>
+        PinPass(snap, seqAtSnapshot, out _, ev);
+
+    /// <param name="sessionInvalid">
+    /// True when the active session no longer holds for the snapshot actually used (its game is
+    /// not running, not listed, or not eligible). Nothing was pruned or pinned; the caller must
+    /// reconcile the session (end it, restore) before anything runs under a successor's policy.
+    /// </param>
+    private int PinPass(ProcessSnapshot snap, long seqAtSnapshot, out bool sessionInvalid, EventScope? ev = null)
     {
+        sessionInvalid = false;
         lock (_mutation)
         {
+            // Another mutation section ran after this snapshot was taken: it may have pinned a
+            // process this snapshot does not list, and ValidateTracked would treat it as exited.
+            if (Interlocked.Read(ref _mutationSeq) != seqAtSnapshot) snap = TakeSnapshot();
+            Interlocked.Increment(ref _mutationSeq);
+
             ulong target = TargetMask;
             if (target == 0) return 0;
+
+            // Every pass (tick or event) re-validates its session against THIS snapshot.
+            string? sessionGame;
+            lock (_gate)
+            {
+                if (ev != null && (!_running || _sessionGen != ev.SessionGen)) return 0;
+                sessionGame = _currentGame;
+            }
+            if (sessionGame == null) return 0;
+            if (!IsEligibleRunning(snap, sessionGame))
+            {
+                sessionInvalid = ev == null; // events just decline; the tick reconciles
+                return 0;
+            }
 
             // A previous run's journal must be resolved BEFORE planning: recovery may change the
             // same processes, and a new journal must never overwrite one we have not processed.
@@ -474,9 +698,9 @@ public sealed class PinningEngine : IDisposable
             bool lowerPriority;
             lock (_gate)
             {
-                apps = _config.BackgroundApps.ToList();
+                apps = EffectiveBackgroundApps(_currentGame);
                 games = new HashSet<string>(_config.Games.Select(ProcessNames.StripExe), StringComparer.OrdinalIgnoreCase);
-                lowerPriority = _config.LowerPriority;
+                lowerPriority = EffectiveLowerPriority(_currentGame);
             }
             ulong allCores = _topology.AllCoresMask;
 
@@ -503,6 +727,7 @@ public sealed class PinningEngine : IDisposable
 
                     foreach (var e in snap.ByName(name))
                     {
+                        if (ev != null && e.Pid != ev.Pid) continue; // an event acts only on the process that started
                         if (excluded.Contains(e.Pid)) continue;
                         lock (_gate)
                         {
@@ -514,7 +739,7 @@ public sealed class PinningEngine : IDisposable
                         {
                             h = _source.Open(e.Pid);
                             if (h == null) continue;                              // exited since the snapshot
-                            if (!snap.IsSameInstance(h)) { h.Dispose(); continue; } // PID reused after the snapshot
+                            if (!snap.IsSameInstance(e.Pid, h)) { h.Dispose(); continue; } // not the listed instance (PID reused)
                             ulong current = h.GetAffinity();
                             if (current == target && !IsInheritedPin(e, h.StartTime, snap))
                             {
@@ -630,40 +855,94 @@ public sealed class PinningEngine : IDisposable
     }
 
     /// <summary>
-    /// Drop tracked records whose process exited or whose PID now belongs to a different
-    /// process (same name, new creation time). Only called with a complete snapshot.
+    /// Re-check every tracked record against a complete snapshot: drop records whose process
+    /// exited or whose PID now belongs to a different process, retire stale recovery entries
+    /// (#27), and notice pinned apps that put themselves back off the frequency CCD (#24).
+    /// Excluded (game-tree) PIDs are never opened, not even to query.
     /// </summary>
     private void ValidateTracked(ProcessSnapshot snap, HashSet<int> excluded)
     {
         List<KeyValuePair<int, PinnedProcess>> pinned;
         List<KeyValuePair<int, DeniedProcess>> denied;
+        List<KeyValuePair<int, PinJournalEntry>> unverified;
         lock (_gate)
         {
             pinned = _pinned.ToList();
             denied = _denied.ToList();
+            unverified = _unverified.ToList();
+        }
+        ulong target = TargetMask;
+
+        // Same instance? Prefer the creation time that came with the snapshot (no open at all).
+        bool? SameInstance(int pid, long recorded)
+        {
+            if (recorded == 0) return true;
+            if (snap.ByPid(pid) is { CreateTime: not 0 } entry) return entry.CreateTime == recorded;
+            return _source.GetStartTime(pid) is long now ? now == recorded : null;
         }
 
         var dropPinned = new List<int>();
+        var selfManaged = new List<PinnedProcess>();
         foreach (var (pid, info) in pinned)
         {
             if (!IsSameLiveProcess(snap, pid, info.Name)) { dropPinned.Add(pid); continue; }
             if (excluded.Contains(pid)) continue; // never opened, not even to query
-            if (info.StartTime != 0 && _source.GetStartTime(pid) is long now && now != info.StartTime) dropPinned.Add(pid);
+            if (SameInstance(pid, info.StartTime) == false) { dropPinned.Add(pid); continue; }
+            if (_source.Query(pid) is not { } q) continue; // cannot tell right now - keep
+            if (info.StartTime != 0 && q.StartTime != info.StartTime) { dropPinned.Add(pid); continue; }
+            if (target != 0 && q.Affinity != target) selfManaged.Add(info);
         }
         var dropDenied = new List<int>();
         foreach (var (pid, info) in denied)
         {
             if (!IsSameLiveProcess(snap, pid, info.Name)) { dropDenied.Add(pid); continue; }
             if (excluded.Contains(pid)) continue;
-            if (info.StartTime != 0 && _source.GetStartTime(pid) is long now && now != info.StartTime) dropDenied.Add(pid);
+            if (SameInstance(pid, info.StartTime) == false) dropDenied.Add(pid);
+        }
+        var dropUnverified = new List<int>();
+        foreach (var (pid, e) in unverified)
+        {
+            if (!IsSameLiveProcess(snap, pid, e.Name)) { dropUnverified.Add(pid); continue; }
+            if (excluded.Contains(pid)) continue;
+            if (SameInstance(pid, e.StartTime) == false) dropUnverified.Add(pid); // PID reused: the recorded instance is gone
         }
 
-        if (dropPinned.Count == 0 && dropDenied.Count == 0) return;
+        foreach (var info in selfManaged)
+        {
+            // We no longer own its affinity. Put back a priority we lowered, then stop tracking it
+            // and do not pin this instance again this session. If the priority cannot be put back
+            // right now the record is KEPT (still journaled): the next check and the final
+            // restore retry it, and the final restore never rewrites a mask the app changed.
+            bool priorityDone = true;
+            if (info.PriorityLowered)
+            {
+                try
+                {
+                    using var h = _source.Open(info.Pid);
+                    if (h == null) priorityDone = false;
+                    else if (h.StartTime == info.StartTime && h.GetPriority() == ProcessPriorityClass.BelowNormal)
+                        h.SetPriority(ProcessPriorityClass.Normal);
+                }
+                catch { priorityDone = false; }
+            }
+            lock (_gate)
+            {
+                _selfManaged.Add(info.Name);
+                _denied[info.Pid] = new DeniedProcess(info.Name, info.StartTime);
+                if (_selfManagedLogged.Add(info.Name))
+                    Log.Info($"{info.Name} set its own CPU affinity back after being pinned. It manages its own affinity, so it is left alone (use its own setting to keep it off the V-Cache CCD).");
+            }
+            if (priorityDone) dropPinned.Add(info.Pid);
+        }
+
+        if (dropPinned.Count == 0 && dropDenied.Count == 0 && dropUnverified.Count == 0) return;
         lock (_gate)
         {
             foreach (var pid in dropPinned) _pinned.Remove(pid);
-            foreach (var pid in dropDenied) _denied.Remove(pid);
-            if (dropPinned.Count > 0) _journalDirty = true;
+            foreach (var pid in dropDenied)
+                if (!dropPinned.Contains(pid)) _denied.Remove(pid);
+            foreach (var pid in dropUnverified) _unverified.Remove(pid);
+            if (dropPinned.Count > 0 || dropUnverified.Count > 0) _journalDirty = true;
         }
     }
 
@@ -707,7 +986,16 @@ public sealed class PinningEngine : IDisposable
             ulong all = _topology.AllCoresMask;
             ulong mask = info.OriginalMask != 0 && (info.OriginalMask & ~all) == 0 ? info.OriginalMask : all;
             if (info.PriorityLowered && h.GetPriority() == ProcessPriorityClass.BelowNormal)
-                h.SetPriority(ProcessPriorityClass.Normal);
+                h.SetPriority(ProcessPriorityClass.Normal); // throws -> Failed -> kept and retried
+            ulong target = TargetMask;
+            if (target != 0 && h.GetAffinity() != target)
+            {
+                // Changed since we pinned it (by the app or the user): its latest mask wins (#24).
+                lock (_gate)
+                    if (_selfManagedLogged.Add(info.Name))
+                        Log.Info($"{info.Name} changed its CPU affinity after being pinned; its own setting is kept.");
+                return RestoreOutcome.Relinquished;
+            }
             h.SetAffinity(mask);
             return RestoreOutcome.Restored;
         }
@@ -735,11 +1023,13 @@ public sealed class PinningEngine : IDisposable
         try
         {
             using var h = _source.Open(e.Pid);
-            if (h == null || !snap.IsSameInstance(h) || h.StartTime != e.StartTime) return RecoverOutcome.Drop;
+            if (h == null || !snap.IsSameInstance(e.Pid, h) || h.StartTime != e.StartTime) return RecoverOutcome.Drop;
             ulong current = h.GetAffinity();
             if (current != target)
             {
-                Log.Info($"Recovery: {e.Name} (PID {e.Pid}) is no longer limited to the frequency CCD (now 0x{current:X}) - left as is.");
+                if (e.PriorityLowered && h.GetPriority() == ProcessPriorityClass.BelowNormal)
+                    h.SetPriority(ProcessPriorityClass.Normal);
+                Log.Info($"Recovery: {e.Name} (PID {e.Pid}) is no longer limited to the frequency CCD (now 0x{current:X}) - its affinity is left as is.");
                 return RecoverOutcome.Drop;
             }
             if (e.PriorityLowered && h.GetPriority() == ProcessPriorityClass.BelowNormal)
@@ -765,6 +1055,7 @@ public sealed class PinningEngine : IDisposable
     {
         lock (_mutation)
         {
+            Interlocked.Increment(ref _mutationSeq);
             List<PinnedProcess> pinned;
             List<PinJournalEntry> unverified;
             lock (_gate)
@@ -797,6 +1088,7 @@ public sealed class PinningEngine : IDisposable
                     var outcome = RestoreOne(info);
                     if (outcome == RestoreOutcome.Failed) continue;
                     if (outcome == RestoreOutcome.Restored) restored++;
+                    // Relinquished: priority put back, the app's own mask kept - nothing left to restore.
                     lock (_gate) _pinned.Remove(info.Pid);
                 }
                 foreach (var e in unverified)
@@ -840,6 +1132,7 @@ public sealed class PinningEngine : IDisposable
         if (_journal == null) return 0;
         lock (_mutation)
         {
+            Interlocked.Increment(ref _mutationSeq);
             if (!_topology.IsDualCcdX3D || TargetMask == 0)
             {
                 if (_journal.Exists)
@@ -919,8 +1212,9 @@ public sealed class PinningEngine : IDisposable
     {
         lock (_mutation)
         {
-            if (_recoveryPending) RecoverFromJournal();
-            int exact = RestoreAll();
+            Interlocked.Increment(ref _mutationSeq);
+            int recovered = _recoveryPending ? RecoverFromJournal() : 0;
+            int exact = recovered + RestoreAll();
             ulong target = TargetMask;
             if (target == 0) return (exact, 0);
             if (_recoveryPending)
@@ -957,7 +1251,7 @@ public sealed class PinningEngine : IDisposable
                     try
                     {
                         using var h = _source.Open(e.Pid);
-                        if (h == null || !snap.IsSameInstance(h)) continue;
+                        if (h == null || !snap.IsSameInstance(e.Pid, h)) continue;
                         if (h.GetAffinity() != target) continue;
                         h.SetAffinity(all);
                         n++;

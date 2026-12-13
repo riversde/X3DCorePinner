@@ -71,6 +71,8 @@ namespace X3DCorePinner
 
             LoadSettingsToUi();
             RefreshLists();
+            RefreshProfiles();
+            RefreshHistory();
             RefreshAll();
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -136,27 +138,27 @@ namespace X3DCorePinner
             switch (state)
             {
                 case EngineState.Protecting:
-                    StatusTitle.Text = $"Protecting {_app.Engine.CurrentGame}";
-                    StatusDetail.Text = $"Background apps are running on CPUs {freq} (frequency CCD). The V-Cache CCD (CPUs {vc}) is left to the game.";
-                    StatusPillText.Text = "Protecting";
+                    StatusTitle.Text = Ui.L("Status_Protecting_Title", _app.Engine.CurrentGame ?? "");
+                    StatusDetail.Text = Ui.L("Status_Protecting_Detail", freq, vc);
+                    StatusPillText.Text = Ui.L("Status_Protecting");
                     StatusDot.Fill = FindBrush("OkBrush");
                     break;
                 case EngineState.Watching:
-                    StatusTitle.Text = "Watching for games";
-                    StatusDetail.Text = $"{_app.Config.Games.Count} games in your list. Protection starts automatically when one launches and stops when it closes.";
-                    StatusPillText.Text = "Watching";
+                    StatusTitle.Text = Ui.L("Status_Watching_Title");
+                    StatusDetail.Text = Ui.L("Status_Watching_Detail", _app.Config.Games.Count);
+                    StatusPillText.Text = Ui.L("Status_Watching_Pill");
                     StatusDot.Fill = FindBrush("AccentBrush");
                     break;
                 case EngineState.Paused:
-                    StatusTitle.Text = "Protection paused";
-                    StatusDetail.Text = "Background apps are not being moved. Resume to protect your games again.";
-                    StatusPillText.Text = "Paused";
+                    StatusTitle.Text = Ui.L("Status_Paused_Title");
+                    StatusDetail.Text = Ui.L("Status_Paused_Detail");
+                    StatusPillText.Text = Ui.L("Status_Paused_Pill");
                     StatusDot.Fill = FindBrush("WarnBrush");
                     break;
                 default:
-                    StatusTitle.Text = topo.PinningNotNeeded ? "Pinning is not needed on this CPU" : "This CPU is not a dual-CCD X3D";
-                    StatusDetail.Text = topo.Summary + " Diagnostics and frame analysis still work.";
-                    StatusPillText.Text = topo.PinningNotNeeded ? "Not needed" : "Not supported";
+                    StatusTitle.Text = topo.PinningNotNeeded ? Ui.L("Status_NotNeeded_Title") : Ui.L("Status_NotSupported_Title");
+                    StatusDetail.Text = topo.Summary + Ui.L("Status_Unsupported_Detail_Suffix");
+                    StatusPillText.Text = topo.PinningNotNeeded ? Ui.L("Status_NotNeeded_Pill") : Ui.L("Status_NotSupported_Pill");
                     StatusDot.Fill = FindBrush("SubTextBrush");
                     break;
             }
@@ -164,7 +166,7 @@ namespace X3DCorePinner
             bool supported = state != EngineState.Unsupported;
             BtnToggle.IsEnabled = supported;
             BtnRestore.IsEnabled = supported;
-            BtnToggle.Content = state == EngineState.Paused ? "Resume protection" : "Pause protection";
+            BtnToggle.Content = state == EngineState.Paused ? Ui.L("Tray_Resume") : Ui.L("Pause_protection");
             BtnFaAb.IsEnabled = supported && !_faBusy;
 
             RefreshDriverBanner();
@@ -187,10 +189,8 @@ namespace X3DCorePinner
             bool show = _app.Engine.State == EngineState.Protecting && health.Status == DriverHealthStatus.NotParking;
             DriverBanner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             if (!show) return;
-            string parked = health.FrequencyParkedPct is double p ? $"{p:0}%" : "rarely";
-            DriverBannerText.Text =
-                $"While {_app.Engine.CurrentGame} runs, the frequency CCD is parked only {parked} of the time. AMD's driver normally parks it so the game " +
-                "stays on the V-Cache CCD. Check Diagnostics: Balanced power plan, Game Mode on, AMD 3D V-Cache driver running. Background apps are still being pinned.";
+            string parked = health.FrequencyParkedPct is double p ? $"{p:0}%" : Ui.L("Driver_Rarely");
+            DriverBannerText.Text = Ui.L("Driver_Banner", _app.Engine.CurrentGame ?? "", parked);
         }
 
         private void BtnOpenDiagnostics_Click(object sender, RoutedEventArgs e)
@@ -267,6 +267,8 @@ namespace X3DCorePinner
                 ChkNotify.IsChecked = _app.Config.Notifications;
                 ChkLowerPrio.IsChecked = _app.Config.LowerPriority;
                 ChkCloseToTray.IsChecked = _app.Config.CloseToTray;
+                ChkUpdates.IsChecked = _app.Config.CheckForUpdates;
+                ChkHotkey.IsChecked = _app.Config.GlobalHotkey;
                 TxtInterval.Text = _app.Config.IntervalSeconds.ToString();
                 bool installed = false;
                 try { installed = StartupTask.IsInstalled(); } catch { }
@@ -284,6 +286,13 @@ namespace X3DCorePinner
             _app.Config.Notifications = ChkNotify.IsChecked == true;
             _app.Config.LowerPriority = ChkLowerPrio.IsChecked == true;
             _app.Config.CloseToTray = ChkCloseToTray.IsChecked == true;
+            _app.Config.CheckForUpdates = ChkUpdates.IsChecked == true;
+            bool hotkey = ChkHotkey.IsChecked == true;
+            if (hotkey != _app.Config.GlobalHotkey)
+            {
+                _app.Config.GlobalHotkey = hotkey;
+                _app.ApplyHotkey(hotkey);
+            }
             _app.SaveConfig();
         }
 
@@ -329,7 +338,7 @@ namespace X3DCorePinner
         private void BtnRestore_Click(object sender, RoutedEventArgs e)
         {
             var r = MessageBox.Show(this,
-                "Restore background apps now?\n\nApps X3D Core Pinner moved are put back exactly as they were. Other listed apps that are still limited to the frequency CCD (for example after a crash) go back to all cores. The game, everything it started and apps with any other affinity are not touched.\n\nIf a game is running, protection re-applies on the next check unless you pause it first.",
+                Ui.L("Msg_Restore_Confirm"),
                 AppInfo.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (r != MessageBoxResult.Yes) return;
             var (exact, swept) = _app.EmergencyRestore();
@@ -385,7 +394,7 @@ namespace X3DCorePinner
 
         private void BtnResetGames_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show(this, "Replace your game list with the default list?", AppInfo.ProductName,
+            if (MessageBox.Show(this, Ui.L("Msg_Reset_Games"), AppInfo.ProductName,
                     MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             _app.Config.Games = AppConfig.DefaultGames.ToList();
             _app.SaveConfig();
@@ -418,7 +427,7 @@ namespace X3DCorePinner
             }
             if (skipped.Count > 0)
                 MessageBox.Show(this,
-                    "Skipped (system, security, anti-cheat or one of your games):\n\n" + string.Join("\n", skipped),
+                    Ui.L("Msg_Skipped") + "\n\n" + string.Join("\n", skipped),
                     AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
             if (added == 0) return;
             _app.SaveConfig();
@@ -449,7 +458,7 @@ namespace X3DCorePinner
 
         private void BtnResetApps_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show(this, "Replace your background app list with the default list?", AppInfo.ProductName,
+            if (MessageBox.Show(this, Ui.L("Msg_Reset_Apps"), AppInfo.ProductName,
                     MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             _app.Config.BackgroundApps = AppConfig.DefaultBackgroundApps.ToList();
             _app.SaveConfig();
@@ -467,11 +476,13 @@ namespace X3DCorePinner
             // SelectionChanged bubbles up from inner ListBoxes/DataGrids - only react to the nav itself.
             if (!IsLoaded || !ReferenceEquals(e.OriginalSource, Nav)) return;
             if (Nav.SelectedIndex is 1 or 2 && LstRunningGames.Items.Count == 0) RefreshRunning();
+            if (Nav.SelectedIndex == 1) RefreshProfiles();          // #10
             if (Nav.SelectedIndex == 4)
             {
                 if (string.IsNullOrWhiteSpace(TxtFaGame.Text)) DetectGameForCapture();
                 RefreshFaHistory();
             }
+            if (Nav.SelectedIndex == 5) RefreshHistory();           // #9 (History tab)
         }
 
         // =================================================================== diagnostics
@@ -479,11 +490,12 @@ namespace X3DCorePinner
         private async void BtnAudit_Click(object sender, RoutedEventArgs e)
         {
             BtnAudit.IsEnabled = false;
-            BtnAudit.Content = "Running...";
+            BtnAudit.Content = Ui.L("Btn_Running");
             try
             {
                 var topo = _app.Topology;
-                var items = await Task.Run(() => SystemAudit.Run(topo));
+                var lastCapture = FrameResults.LoadRecent(AppInfo.ReportsDir, 1).FirstOrDefault();
+                var items = await Task.Run(() => SystemAudit.Run(topo, lastCapture));
                 AuditList.ItemsSource = items.Select(i => new AuditRow(i, FindBrush(i.Status switch
                 {
                     AuditStatus.Ok => "OkBrush",
@@ -500,14 +512,14 @@ namespace X3DCorePinner
             finally
             {
                 BtnAudit.IsEnabled = true;
-                BtnAudit.Content = "Run audit";
+                BtnAudit.Content = Ui.L("Run_audit");
             }
         }
 
         private async void BtnTopCpu_Click(object sender, RoutedEventArgs e)
         {
             BtnTopCpu.IsEnabled = false;
-            BtnTopCpu.Content = "Sampling...";
+            BtnTopCpu.Content = Ui.L("Btn_Sampling");
             try
             {
                 GridTopCpu.ItemsSource = await ProcessCpuSampler.SampleAsync(_app.Config, TimeSpan.FromSeconds(5));
@@ -519,7 +531,7 @@ namespace X3DCorePinner
             finally
             {
                 BtnTopCpu.IsEnabled = true;
-                BtnTopCpu.Content = "Sample 5 seconds";
+                BtnTopCpu.Content = Ui.L("Sample_5_seconds");
             }
         }
 
@@ -536,7 +548,7 @@ namespace X3DCorePinner
         {
             DetectGameForCapture();
             if (string.IsNullOrWhiteSpace(TxtFaGame.Text))
-                FaProgress.Text = "None of your listed games is running. Start the game, or type its exe name.";
+                FaProgress.Text = Ui.L("Fa_None_Running");
         }
 
         /// <summary>Validate the game / seconds inputs. Returns false (with a message) if a capture cannot start.</summary>
@@ -548,12 +560,12 @@ namespace X3DCorePinner
             TxtFaSeconds.Text = seconds.ToString();
             if (game.Length <= 4)
             {
-                FaProgress.Text = "Enter the game's exe name (for example cod.exe) or press Detect.";
+                FaProgress.Text = Ui.L("Fa_Enter_Exe");
                 return false;
             }
             if (!IsRunning(TakeSnapshot(), game))
             {
-                FaProgress.Text = $"{game} is not running. Start the game and get into a match first.";
+                FaProgress.Text = Ui.L("Fa_Not_Running", game);
                 return false;
             }
             return true;
@@ -572,7 +584,7 @@ namespace X3DCorePinner
         {
             string pm = await PresentMonService.EnsureAsync(progress, CancellationToken.None);
             string csv = await PresentMonService.CaptureAsync(pm, game, seconds, progress, CancellationToken.None);
-            progress.Report("Analyzing...");
+            progress.Report(Ui.L("Fa_Analyzing"));
             var stats = await Task.Run(() => PresentMonService.Analyze(csv));
             // Check the conditions BEFORE publishing a labelled result.
             if (validate?.Invoke() is string invalid)
@@ -607,12 +619,12 @@ namespace X3DCorePinner
                 var (stats, _, csv, json) = await CaptureOnceAsync(game, seconds, label, on, progress);
                 ShowFrameStats(stats);
                 FaProgress.Text = json != null
-                    ? $"Done. {stats.Frames:N0} frames analyzed. CSV and JSON saved to {csv}"
-                    : $"Done. {stats.Frames:N0} frames analyzed. CSV saved to {csv}; the JSON result could not be saved (see log), so it will not appear in Recent captures.";
+                    ? Ui.L("Fa_Done_Json", stats.Frames, csv)
+                    : Ui.L("Fa_Done_NoJson", stats.Frames, csv);
             }
             catch (Exception ex)
             {
-                FaProgress.Text = "Frame analysis failed: " + ex.Message;
+                FaProgress.Text = Ui.L("Fa_Failed", ex.Message);
                 Log.Error($"Frame analysis failed: {ex}");
             }
             finally
@@ -631,77 +643,80 @@ namespace X3DCorePinner
             if (_faBusy) return;
             if (_app.Engine.State == EngineState.Unsupported)
             {
-                FaProgress.Text = "A/B comparison needs a dual-CCD X3D CPU (protection cannot run on this CPU).";
+                FaProgress.Text = Ui.L("Ab_Unsupported");
                 return;
             }
             if (!TryGetCaptureInputs(out string game, out int seconds)) return;
             if (!_app.Config.Games.Contains(game, StringComparer.OrdinalIgnoreCase))
             {
-                FaProgress.Text = $"{game} is not in your Games list, so protection would not start for it. Add it on the Games page first.";
+                FaProgress.Text = Ui.L("Fa_Not_Listed", game);
                 return;
             }
             var answer = MessageBox.Show(this,
-                $"A/B comparison for {game}:\n\n" +
-                $"  A: protection paused, {seconds} s capture\n" +
-                $"  B: protection on, {seconds} s capture\n\n" +
-                $"Total about {2 * seconds + 15} seconds. Go back to the game after pressing OK and play the same kind of scene for both captures " +
-                "(same map and mode). Protection is put back the way it was at the end.",
+                Ui.L("Ab_Confirm", game, seconds, 2 * seconds + 15),
                 AppInfo.ProductName, MessageBoxButton.OKCancel, MessageBoxImage.Information);
             if (answer != MessageBoxResult.OK) return;
 
             if (_app.ExclusiveOperation != null) return;
+            // B needs protection to start: only the owner of process changes may do that, and
+            // only after the crash journal was processed (A must start from a clean state).
+            if (!_app.EnsureOwnership())
+            {
+                FaProgress.Text = Ui.L("Ab_No_Ownership");
+                return;
+            }
             bool wasRunning = _app.Engine.IsActive;
             int emergencyGen = _app.EmergencyGeneration;
             _app.ExclusiveOperation = "A frame-analysis A/B run";
             SetFaBusy(true);
             FaAbResults.Visibility = Visibility.Collapsed;
             var progress = new Progress<string>(s => FaProgress.Text = s);
-            var stepA = new Progress<string>(s => FaProgress.Text = "A (protection off): " + s);
-            var stepB = new Progress<string>(s => FaProgress.Text = "B (protection on): " + s);
+            var stepA = new Progress<string>(s => FaProgress.Text = Ui.L("Ab_Step_A", s));
+            var stepB = new Progress<string>(s => FaProgress.Text = Ui.L("Ab_Step_B", s));
             try
             {
                 // ---- A: protection off
                 if (_app.Engine.IsActive || _app.Engine.IsRunning)
                 {
-                    FaProgress.Text = "A (protection off): pausing protection and restoring background apps...";
+                    FaProgress.Text = Ui.L("Ab_Pausing_A");
                     bool stopped = await Task.Run(() => _app.Engine.Stop());
-                    if (!stopped) throw new InvalidOperationException("Protection did not pause in time, so capture A would not be a clean 'off' measurement.");
+                    if (!stopped) throw new InvalidOperationException(Ui.L("Ab_Err_NoPause"));
                     await Task.Delay(TimeSpan.FromSeconds(3));
                 }
                 if (_app.Engine.PendingRestoreCount > 0 || _app.Engine.HasUnresolvedJournal)
-                    throw new InvalidOperationException("Some apps could not be restored yet (or the crash journal is still being processed), so capture A would not be a clean 'off' measurement.");
+                    throw new InvalidOperationException(Ui.L("Ab_Err_Pending"));
                 string? CheckA() =>
-                    _app.Engine.IsRunning || _app.Engine.IsActive ? "Protection was turned on during capture A, so A is not a clean 'off' measurement."
-                    : _app.EmergencyGeneration != emergencyGen ? "An emergency restore ran during the A/B run."
+                    _app.Engine.IsRunning || _app.Engine.IsActive ? Ui.L("Ab_Chk_A_On")
+                    : _app.EmergencyGeneration != emergencyGen ? Ui.L("Ab_Chk_Emergency")
                     : null;
                 var a = await CaptureOnceAsync(game, seconds, "A: protection off", false, stepA, CheckA);
 
                 // ---- B: protection on
-                FaProgress.Text = "B (protection on): starting protection...";
+                FaProgress.Text = Ui.L("Ab_Starting_B");
                 if (!_app.Engine.IsRunning) _app.Engine.Start();
                 var deadline = DateTime.UtcNow.AddSeconds(25);
                 while (_app.Engine.State != EngineState.Protecting && DateTime.UtcNow < deadline)
                     await Task.Delay(500);
                 if (_app.Engine.State != EngineState.Protecting)
-                    throw new InvalidOperationException($"Protection did not start for {game}. Is the game still running?");
+                    throw new InvalidOperationException(Ui.L("Ab_Err_NoStart", game));
                 await Task.Delay(TimeSpan.FromSeconds(5)); // let pinned apps settle on the frequency CCD
                 DateTime sessionB = _app.Engine.SessionStart;
                 string? CheckB() =>
-                    _app.Engine.State != EngineState.Protecting ? "Protection stopped during capture B, so B is not a clean 'on' measurement."
+                    _app.Engine.State != EngineState.Protecting ? Ui.L("Ab_Chk_B_Stopped")
                     : _app.Engine.SessionStart != sessionB || !string.Equals(_app.Engine.CurrentGame, game, StringComparison.OrdinalIgnoreCase)
-                        ? "The game session changed during capture B."
-                    : _app.EmergencyGeneration != emergencyGen ? "An emergency restore ran during the A/B run, so B is not a clean 'on' measurement."
+                        ? Ui.L("Ab_Chk_B_Changed")
+                    : _app.EmergencyGeneration != emergencyGen ? Ui.L("Ab_Chk_B_Emergency")
                     : null;
                 var b = await CaptureOnceAsync(game, seconds, "B: protection on", true, stepB, CheckB);
                 ShowFrameStats(b.Stats);
                 ShowComparison(a.Result, b.Result);
                 FaProgress.Text = a.Json != null && b.Json != null
-                    ? "A/B comparison done. Both captures are saved in the reports folder."
-                    : "A/B comparison done. Note: at least one JSON result could not be saved (see log); the CSV files are in the reports folder.";
+                    ? Ui.L("Ab_Done")
+                    : Ui.L("Ab_Done_NoJson");
             }
             catch (Exception ex)
             {
-                FaProgress.Text = "A/B comparison failed: " + ex.Message;
+                FaProgress.Text = Ui.L("Ab_Failed", ex.Message);
                 Log.Error($"A/B comparison failed: {ex}");
             }
             finally
@@ -745,8 +760,8 @@ namespace X3DCorePinner
             FaAbList.ItemsSource = rows;
             string Pct(string metric) =>
                 rows.FirstOrDefault(r => r.Metric == metric)?.DeltaText ?? "n/a";
-            FaAbSummary.Text = $"{a.Game}: with protection on, average FPS {Pct("Average FPS")}, 1% low {Pct("1% low")}, 0.1% low {Pct("0.1% low")} " +
-                               $"(A {a.CapturedAt:HH:mm}, B {b.CapturedAt:HH:mm}). Present mode: A {a.MainPresentMode} ({a.MainPresentModePct}%), B {b.MainPresentMode} ({b.MainPresentModePct}%)." +
+            FaAbSummary.Text = Ui.L("Ab_Summary", a.Game, Pct("Average FPS"), Pct("1% low"), Pct("0.1% low"),
+                                   a.CapturedAt, b.CapturedAt, a.MainPresentMode, a.MainPresentModePct, b.MainPresentMode, b.MainPresentModePct) +
                                (FrameResults.PresentModeChange(a, b) is string warn ? "  " + warn : "");
             FaAbResults.Visibility = Visibility.Visible;
         }
@@ -804,8 +819,8 @@ namespace X3DCorePinner
             };
             FaGraph.Children.Add(avgLine);
 
-            FaGraphCaption.Text = $"{frames.Count:N0} frames  |  average {avg:0.00} ms (dashed)  |  worst {max:0.0} ms  |  scale 0-{yMax:0.0} ms" +
-                                  (max > yMax ? "  |  taller spikes are clipped at the top" : "");
+            FaGraphCaption.Text = Ui.L("Graph_Caption", frames.Count, avg, max, yMax) +
+                                  (max > yMax ? Ui.L("Graph_Clipped") : "");
         }
 
         private void RefreshFaHistory()
@@ -863,8 +878,7 @@ namespace X3DCorePinner
                 if (!_closeHintShown && _app.Config.Notifications)
                 {
                     _closeHintShown = true;
-                    _app.Tray.Notify("Still running in the tray",
-                        "X3D Core Pinner keeps protecting your games. Right-click the tray icon to exit.");
+                    _app.Tray.Notify(Ui.L("Notif_Still_Running_Title"), Ui.L("Notif_Still_Running_Body"));
                 }
             }
             else
@@ -872,6 +886,305 @@ namespace X3DCorePinner
                 Dispatcher.InvokeAsync(_app.ExitApp);
             }
         }
+
+        /// <summary>CI smoke test: select every tab so its content and templates are built, then return to the Dashboard.</summary>
+        internal async Task SmokeVisitAllTabsAsync()
+        {
+            for (int i = 0; i < Nav.Items.Count; i++)
+            {
+                Nav.SelectedIndex = i;
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                UpdateLayout();
+                Log.Info($"SMOKE: tab {i} ({(Nav.Items[i] as TabItem)?.Header}) loaded.");
+            }
+            Nav.SelectedIndex = 0;
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+
+        // =================================================================== v1.3 features
+
+        private IReadOnlyList<GameSuggestion> _suggestions = Array.Empty<GameSuggestion>();
+
+        private void BtnScanLibraries_Click(object sender, RoutedEventArgs e)
+        {
+            ScanStatus.Text = Ui.L("Scan_Scanning");
+            GridSuggestions.IsEnabled = false;
+            Task.Run(() =>
+            {
+                var found = GameLibraryScanner.Scan();
+                Dispatcher.InvokeAsync(() =>
+                {
+                    _suggestions = found;
+                    GridSuggestions.ItemsSource = found.Select(g => new SuggestionRow(g)).ToList();
+                    GridSuggestions.IsEnabled = true;
+                    ScanStatus.Text = found.Count == 0
+                        ? Ui.L("Scan_None")
+                        : Ui.L("Scan_Found", found.Count);
+                });
+            });
+        }
+
+        private void BtnAddSuggested_Click(object sender, RoutedEventArgs e)
+        {
+            var rows = GridSuggestions.SelectedItems.Cast<SuggestionRow>().ToList();
+            if (rows.Count == 0)
+            {
+                MessageBox.Show(this, Ui.L("Msg_Scan_Select_First"), AppInfo.ProductName,
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var names = rows.Where(r => !string.IsNullOrWhiteSpace(r.Suggestion.BestExe))
+                            .Select(r => r.Suggestion.BestExe).ToList();
+            var skipped = rows.Count - names.Count;
+            if (names.Count == 0)
+            {
+                MessageBox.Show(this, Ui.L("Msg_No_Exe_Detected"), AppInfo.ProductName,
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            AddGames(names);
+            _app.SaveConfig();
+            RefreshLists();
+            ScanStatus.Text = Ui.L("Scan_Added", names.Count) + (skipped > 0 ? $" (+{skipped})" : "");
+        }
+
+        private void BtnAddProfile_Click(object sender, RoutedEventArgs e)
+        {
+            if (LstGames.SelectedItem is not string game)
+            {
+                MessageBox.Show(this, Ui.L("Msg_Select_Game_First"), AppInfo.ProductName,
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var cfg = _app.Config;
+            string exe = AppConfig.NormalizeExe(game);
+            if (cfg.ProfileFor(exe) == null)
+                cfg.Profiles.Add(new GameProfile { Exe = exe });
+            cfg.Normalize();
+            _app.SaveConfig();
+            RefreshProfiles();
+        }
+
+        private void BtnRemoveProfile_Click(object sender, RoutedEventArgs e)
+        {
+            if (GridProfiles.SelectedItem is not ProfileRow row) return;
+            _app.Config.Profiles.RemoveAll(pr => string.Equals(pr.Exe, row.Exe, StringComparison.OrdinalIgnoreCase));
+            _app.SaveConfig();
+            RefreshProfiles();
+        }
+
+        private void GridProfiles_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
+        {
+            if (e.EditAction != DataGridEditAction.Commit) return;
+            if (e.Row.Item is not ProfileRow row) return;
+            // Read the edited values from the row after the binding pushes them.
+            Dispatcher.BeginInvoke(() =>
+            {
+                var cfg = _app.Config;
+                var prof = cfg.ProfileFor(row.Exe) ?? new GameProfile { Exe = row.Exe };
+                prof.Protect = row.Protect;
+                prof.LowerPriority = row.LowerPriorityText switch
+                {
+                    "On" => true,
+                    "Off" => false,
+                    _ => null
+                };
+                prof.AddApps = SplitList(row.AddAppsText);
+                prof.RemoveApps = SplitList(row.RemoveAppsText);
+                if (cfg.ProfileFor(prof.Exe) == null) cfg.Profiles.Add(prof);
+                cfg.Normalize();
+                _app.SaveConfig();
+                RefreshProfiles();
+            }, DispatcherPriority.Background);
+        }
+
+        private static List<string> SplitList(string text) =>
+            (text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(AppConfig.NormalizeExe).Where(n => n.Length > 4).ToList();
+
+        private void RefreshProfiles()
+        {
+            var rows = _app.Config.Profiles
+                .Select(pr => new ProfileRow(pr))
+                .OrderBy(r => r.Exe, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            GridProfiles.ItemsSource = rows;
+        }
+
+        private void BtnRefreshHistory_Click(object sender, RoutedEventArgs e) => RefreshHistory();
+
+        private void RefreshHistory()
+        {
+            var sessions = _app.SessionHistory.Load(200);
+            var captures = FrameResults.LoadRecent(AppInfo.ReportsDir, 100);
+            var rows = sessions.Select(s =>
+            {
+                string capture = "";
+                if (captures.Count > 0)
+                {
+                    // A capture taken during (or right around) the session belongs to it.
+                    var match = captures.FirstOrDefault(c =>
+                        string.Equals(ProcessNames.StripExe(c.Game), ProcessNames.StripExe(s.Game), StringComparison.OrdinalIgnoreCase) &&
+                        c.CapturedAt >= s.Started.AddMinutes(-2) &&
+                        c.CapturedAt <= s.Started.AddMinutes(Math.Max(s.DurationMinutes, 1) + 2));
+                    if (match != null) capture = $"{match.Label} ({match.CapturedAt:HH:mm}, {match.AvgFps:0} fps)";
+                }
+                return new HistoryRow(s, capture);
+            }).ToList();
+            GridHistory.ItemsSource = rows;
+            HistoryEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void BtnExportConfig_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = Ui.L("Dlg_Export_Title"),
+                FileName = "X3DCorePinner-settings.json",
+                Filter = "JSON (*.json)|*.json|All files (*.*)|*.*",
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                File.Copy(AppConfig.FilePath, dlg.FileName, overwrite: true);
+                Log.Ok($"Settings exported to {dlg.FileName}");
+                MessageBox.Show(this, Ui.L("Msg_Exported"), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Settings export failed: {ex.Message}");
+                MessageBox.Show(this, Ui.L("Msg_Export_Failed", ex.Message), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnImportConfig_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = Ui.L("Dlg_Import_Title"),
+                Filter = "JSON (*.json)|*.json|All files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            if (_app.ExclusiveOperation != null)
+            {
+                MessageBox.Show(this, Ui.L("Notif_Exclusive_Running", _app.ExclusiveOperation), AppInfo.ProductName,
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            try
+            {
+                if (new FileInfo(dlg.FileName).Length > AppConfig.MaxImportBytes)
+                {
+                    MessageBox.Show(this, Ui.L("Msg_Import_Not_Settings"), AppInfo.ProductName,
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                var imported = AppConfig.ParseImport(File.ReadAllText(dlg.FileName), out string reason);
+                if (imported == null)
+                {
+                    Log.Warn($"Settings import rejected: {reason}.");
+                    MessageBox.Show(this, Ui.L("Msg_Import_Not_Settings") + "\n\n" + reason, AppInfo.ProductName,
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                var confirm = MessageBox.Show(this,
+                    Ui.L("Msg_Import_Confirm", dlg.FileName, imported.Games.Count, imported.BackgroundApps.Count)
+                    + "\n\n" + Ui.L("Msg_Import_Settings_Preview",
+                        imported.EngineEnabled ? Ui.L("Word_On") : Ui.L("Word_Off"),
+                        imported.CheckForUpdates ? Ui.L("Word_On") : Ui.L("Word_Off"),
+                        imported.GlobalHotkey ? Ui.L("Word_On") : Ui.L("Word_Off")),
+                    AppInfo.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (confirm != MessageBoxResult.Yes) return;
+
+                // Persist first; publish to the app only when the file was really written.
+                if (!imported.TrySave())
+                {
+                    MessageBox.Show(this, Ui.L("Msg_Import_Failed", Ui.L("Msg_Import_Write_Failed")),
+                        AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+                bool wantEngine = imported.EngineEnabled;
+                _app.PublishConfig(imported);       // already saved: hand it to the engine, history, UI
+                _app.ApplyHotkey(imported.GlobalHotkey);
+                // Protection on/off goes through the normal, ownership-checked toggle.
+                if (wantEngine != _app.Engine.IsActive && _app.Engine.State != EngineState.Unsupported)
+                {
+                    _app.ToggleProtection();
+                    if (_app.Engine.IsActive != wantEngine)
+                        MessageBox.Show(this, Ui.L("Msg_Import_Engine_Not_Applied", wantEngine ? Ui.L("Word_On") : Ui.L("Word_Off")),
+                            AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                LoadSettingsToUi();
+                RefreshLists();
+                RefreshProfiles();
+                Log.Ok($"Settings imported from {dlg.FileName}");
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Settings import failed: {ex.Message}");
+                MessageBox.Show(this, Ui.L("Msg_Import_Failed", ex.Message), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+    }
+
+    // ======================================================================= v1.3 view rows
+
+    public sealed class SuggestionRow
+    {
+        public SuggestionRow(GameSuggestion g)
+        {
+            Suggestion = g;
+            DisplayName = g.DisplayName;
+            Source = g.Source;
+            ExeText = g.ExeNames.Count == 0 ? "(none detected)" : string.Join(", ", g.ExeNames);
+        }
+        public GameSuggestion Suggestion { get; }
+        public string DisplayName { get; }
+        public string Source { get; }
+        public string ExeText { get; }
+    }
+
+    public sealed class ProfileRow
+    {
+        public ProfileRow(GameProfile pr)
+        {
+            Exe = pr.Exe;
+            _protect = pr.Protect;
+            _lowerPriorityText = pr.LowerPriority switch { true => "On", false => "Off", _ => "Default" };
+            _addAppsText = string.Join(", ", pr.AddApps);
+            _removeAppsText = string.Join(", ", pr.RemoveApps);
+        }
+        private bool _protect;
+        private string _lowerPriorityText;
+        private string _addAppsText;
+        private string _removeAppsText;
+
+        public string Exe { get; }
+        public bool Protect { get => _protect; set => _protect = value; }
+        public string LowerPriorityText { get => _lowerPriorityText; set => _lowerPriorityText = value; }
+        public string AddAppsText { get => _addAppsText; set => _addAppsText = value; }
+        public string RemoveAppsText { get => _removeAppsText; set => _removeAppsText = value; }
+    }
+
+    public sealed class HistoryRow
+    {
+        public HistoryRow(SessionRecord s, string capture)
+        {
+            Game = s.Game;
+            StartedText = s.Started.ToString("yyyy-MM-dd HH:mm");
+            Duration = s.Duration;
+            ProcessesPinned = s.ProcessesPinned;
+            ProcessesRestored = s.ProcessesRestored;
+            CaptureText = capture;
+        }
+        public string Game { get; }
+        public string StartedText { get; }
+        public string Duration { get; }
+        public int ProcessesPinned { get; }
+        public int ProcessesRestored { get; }
+        public string CaptureText { get; }
     }
 
     // ======================================================================= view rows
@@ -924,7 +1237,7 @@ namespace X3DCorePinner
             Name = p.Name;
             Pid = p.Pid;
             OriginalMaskHex = $"0x{p.OriginalMask:X}";
-            PriorityLowered = p.PriorityLowered ? "Yes" : "No";
+            PriorityLowered = p.PriorityLowered ? Ui.L("Word_Yes") : Ui.L("Word_No");
             PinnedAtText = p.PinnedAt.ToString("HH:mm:ss");
         }
 

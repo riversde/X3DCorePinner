@@ -29,6 +29,7 @@ X3D Core Pinner fixes the second half: **only while a game you listed is running
 - **Top CPU users** - see what competes with your game.
 - **Frame analysis** - built-in Intel PresentMon capture: average FPS, 1% and 0.1% lows, frame-time graph, CPU vs GPU time per frame, display latency, present mode (Independent Flip vs DWM composed) and a bottleneck verdict. **A/B mode** captures with protection off and then on and shows the difference. Every result is saved (CSV + JSON).
 - **Portable** - single exe, no installer, no .NET install needed.
+- **English / Spanish UI** - follows the Windows display language, overridable in the config (`UiLanguage`: auto / en / es).
 
 ## Screenshots
 
@@ -60,6 +61,10 @@ Single-CCD X3D chips (7800X3D, 9800X3D) do not need this: every core already has
 **Portable ZIP**
 
 Download `X3DCorePinner-vX.Y.Z-win-x64.zip` and extract it to `C:\Program Files\X3DCorePinner` (Start with Windows refuses user-writable folders). Settings stay in a `Data` folder next to the exe.
+
+**Light ZIP (smaller download)**
+
+`X3DCorePinner-vX.Y.Z-win-x64-light.zip` is the same app as a framework-dependent single file (about 1-2 MB instead of ~150 MB). It needs the free [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (`winget install Microsoft.DotNet.DesktopRuntime.8`); the self-contained ZIP needs nothing installed.
 
 **First run**
 

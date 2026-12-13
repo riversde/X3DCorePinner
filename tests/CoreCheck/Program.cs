@@ -528,6 +528,82 @@ sF2[10].Deny = false; sF2[10].Mask = 0xF;
 eF2.Tick(ct);
 Check(jF2.Load(out var esF2) == JournalReadStatus.Ok && esF2.Count(x => x.Pid == 10) == 1, "F2: one journal original per identity");
 
+// ---- v1.3
+// #21: identity is bound to the enumeration - an EARLIER replacement is rejected too
+var s21 = new FakeSource();
+s21.Add(30, 1, "Game", ALL); s21.Add(10, 1, "chrome", ALL);
+s21.ReplaceOnOpen = pid => pid == 10; s21.ReplaceEarlier = true;
+var e21 = Eng(topo, chromeCfg, s21, null);
+e21.Tick(ct);
+Check(s21[10].Mask == ALL && e21.GetPinned().Count == 0, "#21: replacement with an earlier creation time is rejected (enumeration-bound identity)");
+var s21b = new FakeSource();
+s21b.Add(30, 1, "Game", ALL); s21b.Add(10, 1, "chrome", ALL);
+s21b.ReplaceOnOpen = pid => pid == 10; s21b.ReplaceAtSameTime = true; s21b.OmitCreateTime = true;
+Eng(topo, chromeCfg, s21b, null).Tick(ct);
+Check(s21b[10].Mask == ALL, "#21: fallback without creation times still rejects a replacement created at the snapshot time");
+
+// #24: a pinned app that resets its own affinity is left alone (not fought, not re-pinned, not overwritten later)
+var s24 = new FakeSource();
+s24.Add(30, 1, "Game", ALL); s24.Add(10, 1, "chrome", ALL); s24.Add(11, 1, "discord", ALL);
+var cfg24 = prioCfg.Clone(); cfg24.BackgroundApps.Add("discord.exe"); cfg24.Normalize();
+var e24 = Eng(topo, cfg24, s24, null);
+e24.Tick(ct);
+Check(s24[10].Mask == FQ && s24[10].Priority == System.Diagnostics.ProcessPriorityClass.BelowNormal, "#24 setup: chrome pinned with lower priority");
+s24[10].Mask = 0x0F0;  // chrome resets its own affinity
+e24.Tick(ct);
+Check(s24[10].Mask == 0x0F0 && e24.SelfManagedApps.Contains("chrome") && !e24.GetPinned().Any(x => x.Pid == 10),
+      "#24: self-reset noticed, not re-pinned, listed as self-managed");
+Check(s24[10].Priority == System.Diagnostics.ProcessPriorityClass.Normal, "#24: the priority we lowered is put back");
+s24.Remove(30); e24.Tick(ct);
+Check(s24[10].Mask == 0x0F0 && s24[11].Mask == ALL, "#24: at session end its own affinity is kept; other apps restored");
+
+// #26: the remembered tree does not carry into the next game
+var s26 = new FakeSource();
+s26.Add(30, 1, "Game", ALL); s26.Add(31, 30, "Launcher", ALL); s26.Add(32, 31, "chrome", ALL);
+var cfg26 = chromeCfg.Clone(); cfg26.Games.Add("other.exe"); cfg26.Normalize();
+var e26 = Eng(topo, cfg26, s26, null);
+e26.Tick(ct);
+s26.Remove(31); s26.Remove(30);
+e26.Tick(ct); e26.Tick(ct);           // no-game ticks, nothing tracked
+s26.Add(40, 1, "Other", ALL);
+e26.Tick(ct);
+Check(s26[32].Mask == FQ, "#26: former game child is pinned for the next, unrelated game");
+
+// #27: a stale unverified entry does not block a new process that reused its PID
+var s27 = new FakeSource();
+s27.Add(30, 1, "Game", ALL); s27.Add(10, 1, "chrome", FQ, deny: true);
+var j27 = new PinJournal(Path.Combine(tmpDir, "j27.json"));
+j27.Save(new[] { new PinJournalEntry(10, s27[10].Start, "chrome", 0xF0, false) });
+var e27 = Eng(topo, chromeCfg, s27, j27);
+e27.RecoverFromJournal();
+s27.Remove(10); s27.Add(10, 1, "chrome", ALL);   // new instance, same PID
+e27.Tick(ct);
+Check(s27[10].Mask == FQ && e27.GetPinned().Any(x => x.Pid == 10 && x.OriginalMask == ALL), "#27: reused PID with a stale recovery entry is pinned with its own original");
+
+// #28: emergency restore counts apps restored by a deferred recovery
+var s28 = new FakeSource();
+s28.Add(10, 1, "chrome", FQ);
+var j28 = new PinJournal(Path.Combine(tmpDir, "j28.json"));
+j28.Save(new[] { new PinJournalEntry(10, s28[10].Start, "chrome", 0xF, false) });
+var e28 = new PinningEngine(topo, chromeCfg, s28, j28);
+s28.FailSnapshot = true; e28.RecoverFromJournal(); s28.FailSnapshot = false;
+var r28 = e28.RestoreAllByName();
+Check(r28.Exact == 1 && s28[10].Mask == 0xF, $"#28: deferred recovery counted as exact restores ({r28.Exact})");
+
+// #22: cross-process ownership lock (named mutex; unique name for the test)
+string lockName = "X3DCoreCheck-" + Guid.NewGuid().ToString("N");
+using (var held1 = OwnershipLock.TryAcquire(lockName, TimeSpan.Zero))
+{
+    OwnershipLock? other = null;
+    var th = new Thread(() => { other = OwnershipLock.TryAcquire(lockName, TimeSpan.FromMilliseconds(200)); other?.Dispose(); });
+    th.Start(); th.Join();
+    Check(held1 != null && other == null, "#22: a second owner cannot acquire the lock while it is held");
+}
+OwnershipLock? after = null;
+var th2 = new Thread(() => { after = OwnershipLock.TryAcquire(lockName, TimeSpan.FromMilliseconds(200)); after?.Dispose(); });
+th2.Start(); th2.Join();
+Check(after != null, "#22: the lock can be acquired after release");
+
 try { Directory.Delete(tmpDir, true); } catch { }
 
 // 12. Driver health (parking) evaluator
@@ -600,7 +676,16 @@ if (OperatingSystem.IsWindows())
     try { self.SetPriority(gotPrio); Check(self.GetPriority() == gotPrio, "SetPriorityClass (same class)"); } catch (Exception ex) { Check(false, "SetPriorityClass: " + ex.Message); }
     Check(WindowsProcessSource.Instance.GetStartTime(Environment.ProcessId) == self.StartTime, "GetStartTime (query-only) matches the opened handle");
     var taken = ProcessSnapshot.Take(WindowsProcessSource.Instance);
-    Check(taken.IsSameInstance(self) && taken.Count > 10, $"snapshot time is after this process started ({taken.Count} processes)");
+    Check(taken.IsSameInstance(Environment.ProcessId, self) && taken.Count > 10, $"snapshot identifies this process instance ({taken.Count} processes)");
+    // #21: creation times come with the enumeration (NtQuerySystemInformation)
+    var me = taken.ByPid(Environment.ProcessId);
+    Check(!WindowsProcessSource.Instance.UsedFallback && taken.HasCreateTimes, "snapshot carries creation times (no Toolhelp fallback)");
+    Check(me != null && me.CreateTime == self.StartTime && string.Equals(me.Name, "CoreCheck", StringComparison.OrdinalIgnoreCase),
+          $"enumeration-bound identity: name {me?.Name}, creation time matches the handle");
+    var toolhelpMe = ProcessTree.SnapshotEntries().FirstOrDefault(x => x.Pid == Environment.ProcessId);
+    Check(toolhelpMe != null && toolhelpMe.ParentPid == me?.ParentPid, "NT snapshot parent PID matches Toolhelp");
+    Check(WindowsProcessSource.Instance.Query(Environment.ProcessId) is { } q && q.StartTime == self.StartTime && q.Affinity == self.GetAffinity(),
+          "query-only open reads creation time and affinity");
 
     bool elevated = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
         .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
@@ -612,16 +697,512 @@ if (OperatingSystem.IsWindows())
         Check(SecureFolder.IsTrustedFile(sj.FilePath), "secure journal: owned by Administrators, not writable by others");
         Check(sj.Load(out var se) == JournalReadStatus.Ok && se.Count == 1, "secure journal: trusted on load");
         Check(sj.Delete() && !sj.Exists, "secure journal: deleted");
+
+        // #23: rejection paths with real NTFS security
+        var fakeR = new FakeSource();
+        fakeR.Add(1234, 1, "chrome", 0xFFFF0000);
+        var topoR = topo;
+        var cfgR = new AppConfig { Games = new() { "game.exe" }, BackgroundApps = new() { "chrome.exe" } };
+        cfgR.Normalize();
+
+        // (a) a non-admin write permission on the journal file -> rejected, deleted, zero process changes
+        sj.Save(new[] { new PinJournalEntry(1234, fakeR[1234].Start, "chrome", 0xF, false) });
+        var fsec = new FileInfo(sj.FilePath).GetAccessControl();
+        fsec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+            new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null),
+            System.Security.AccessControl.FileSystemRights.Modify, System.Security.AccessControl.AccessControlType.Allow));
+        new FileInfo(sj.FilePath).SetAccessControl(fsec);
+        Check(SecureFolder.CheckFile(sj.FilePath) == SecureFolder.FileTrust.Untrusted, "untrusted journal: Users-writable file detected");
+        new PinningEngine(topoR, cfgR, fakeR, sj).RecoverFromJournal();
+        Check(!sj.Exists && fakeR[1234].AllOpens == 0 && fakeR[1234].Mask == 0xFFFF0000, "untrusted journal (ACL): rejected and deleted, no process opened");
+
+        // (b) a journal owned by the user instead of Administrators -> rejected
+        sj.Save(new[] { new PinJournalEntry(1234, fakeR[1234].Start, "chrome", 0xF, false) });
+        var osec = new FileInfo(sj.FilePath).GetAccessControl();
+        osec.SetOwner(System.Security.Principal.WindowsIdentity.GetCurrent().User!);
+        new FileInfo(sj.FilePath).SetAccessControl(osec);
+        Check(SecureFolder.CheckFile(sj.FilePath) == SecureFolder.FileTrust.Untrusted, "untrusted journal: owner is not Administrators");
+        new PinningEngine(topoR, cfgR, fakeR, sj).RecoverFromJournal();
+        Check(!sj.Exists && fakeR[1234].AllOpens == 0, "untrusted journal (owner): rejected and deleted, no process opened");
+
+        // (c) the data folder is a symbolic link -> refused for reading and writing
+        string ltarget = Path.Combine(Path.GetTempPath(), $"x3d-target-{Guid.NewGuid():N}");
+        string llink = Path.Combine(Path.GetTempPath(), $"x3d-link-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(ltarget);
+        try
+        {
+            Directory.CreateSymbolicLink(llink, ltarget);
+            var lj = new PinJournal(Path.Combine(llink, "pinned.json"), secure: true);
+            Check(!lj.Save(new[] { new PinJournalEntry(1, 1, "chrome", 0xF, false) }) && !File.Exists(Path.Combine(ltarget, "pinned.json")),
+                  "linked data folder: journal not written through the link");
+            File.WriteAllText(Path.Combine(ltarget, "pinned.json"), "{}");
+            Check(lj.Load(out _) == JournalReadStatus.Unavailable && File.Exists(Path.Combine(ltarget, "pinned.json")),
+                  "linked data folder: journal not read or deleted through the link");
+        }
+        catch (Exception ex) { Check(false, "symbolic-link test: " + ex.Message); }
+        finally
+        {
+            try { Directory.Delete(llink); } catch { }
+            try { Directory.Delete(ltarget, true); } catch { }
+        }
         try { Directory.Delete(sdir, true); } catch { }
     }
     else Console.WriteLine("SKIP  secure journal (not elevated)");
 }
 else Console.WriteLine("SKIP  live Windows process access (not Windows)");
 
+// ===================== v1.3 feature tests =====================
+
+// #8: event-driven pinning - a listed app that starts mid-session is pinned immediately
+var s8 = new FakeSource();
+s8.Add(30, 1, "Game", ALL);
+var cfg8 = chromeCfg.Clone();
+var start8 = new FakeStartSource();
+var e8 = new PinningEngine(topo, cfg8, s8, null, start8) { GameSettleDelay = TimeSpan.Zero };
+e8.Tick(ct);
+start8.Start();
+e8.SetRunningForTests(true);   // tests drive Tick directly; the loop would set this in Start()
+Check(e8.State == EngineState.Protecting, "#8 setup: session active");
+s8.Add(50, 1, "chrome", ALL);            // browser tab process starts mid-match
+start8.Raise(50, "chrome.exe");
+Check(s8[50].Mask == FQ, "#8: process started mid-session is pinned immediately (no tick needed)");
+s8.Add(51, 1, "notepad", ALL);           // not listed
+start8.Raise(51, "notepad.exe");
+Check(s8[51].Mask == ALL, "#8: unlisted process is not pinned by an event");
+s8.Remove(30); e8.Tick(ct);              // session ends
+Check(e8.State != EngineState.Protecting, "#8 setup: session ended");
+s8.Add(52, 1, "chrome", ALL);
+start8.Raise(52, "chrome.exe");
+Check(s8[52].Mask == ALL, "#8: no session, no event pinning");
+
+// #9: session history persistence + retention
+string histPath = Path.Combine(tmpDir, "history.jsonl");
+var log9 = new SessionLog(histPath);
+log9.Append(new SessionInfo("cod.exe", DateTime.Now.AddHours(-5), 12, TimeSpan.FromMinutes(40), 12));
+log9.Append(new SessionInfo("cs2.exe", DateTime.Now.AddMinutes(-10), 3, TimeSpan.FromMinutes(5), 3));
+log9.Append(new SessionInfo("", DateTime.Now, 0, TimeSpan.Zero, 0));   // ignored
+File.AppendAllText(histPath, "not json\n");                            // corrupt line skipped
+var loaded9 = log9.Load();
+Check(loaded9.Count == 2 && loaded9[0].Game == "cs2.exe" && loaded9[1].ProcessesPinned == 12,
+      $"#9: sessions persisted, newest first, corrupt line skipped ({loaded9.Count})");
+log9.Retain(60);   // both inside 60 days
+Check(log9.Load().Count == 2, "#9: retention keeps recent sessions");
+log9.Append(new SessionInfo("old.exe", DateTime.Now.AddDays(-100), 1, TimeSpan.FromMinutes(1), 1));
+log9.Retain(30);
+Check(log9.Load().All(r => r.Game != "old.exe") && log9.Load().Count == 2, "#9: retention drops old sessions");
+
+// #10: per-game profiles
+var cfg10 = chromeCfg.Clone();
+cfg10.Games.Add("other.exe");
+cfg10.Profiles.Add(new GameProfile { Exe = "other.exe", Protect = false });
+var s10 = new FakeSource();
+s10.Add(31, 1, "other", ALL);
+s10.Add(10, 1, "chrome", ALL);
+var e10 = Eng(topo, cfg10, s10, null);
+e10.Tick(ct);
+Check(e10.State != EngineState.Protecting && s10[10].Mask == ALL, "#10: Protect=false keeps the game listed but starts no session");
+var cfg10b = chromeCfg.Clone();
+cfg10b.Games.Add("other.exe");
+cfg10b.Profiles.Add(new GameProfile { Exe = "other.exe", AddApps = new() { "discord.exe" }, RemoveApps = new() { "chrome.exe" } });
+var s10b = new FakeSource();
+s10b.Add(31, 1, "other", ALL); s10b.Add(10, 1, "chrome", ALL); s10b.Add(11, 1, "discord", ALL);
+Eng(topo, cfg10b, s10b, null).Tick(ct);
+Check(s10b[11].Mask == FQ && s10b[10].Mask == ALL, "#10: profile AddApps pinned, RemoveApps left alone for that game");
+var cfg10c = chromeCfg.Clone();
+cfg10c.LowerPriority = false;
+cfg10c.Games.Add("other.exe");
+cfg10c.Profiles.Add(new GameProfile { Exe = "other.exe", LowerPriority = true });
+var s10c = new FakeSource();
+s10c.Add(31, 1, "other", ALL); s10c.Add(10, 1, "chrome", ALL);
+Eng(topo, cfg10c, s10c, null).Tick(ct);
+Check(s10c[10].Priority == System.Diagnostics.ProcessPriorityClass.BelowNormal, "#10: profile LowerPriority override wins");
+// migration from v1
+var migrated = AppConfig.Migrate(new AppConfig { ConfigVersion = 1, Games = new() { "cod.exe" } });
+Check(migrated.ConfigVersion == 2 && migrated.Profiles.Count == 0, "#10: ConfigVersion 1 migrates to 2 with empty profiles");
+
+// #11: launcher library scanning
+string steamDir = Path.Combine(tmpDir, "steam");
+Directory.CreateDirectory(Path.Combine(steamDir, "steamapps", "common", "My Game"));
+File.WriteAllText(Path.Combine(steamDir, "steamapps", "appmanifest_123.acf"),
+    "\"AppState\"\n\t\"appid\" \"123\"\n\t\"name\" \"My Game\"\n\t\"installdir\" \"My Game\"\n}");
+File.WriteAllText(Path.Combine(steamDir, "steamapps", "common", "My Game", "game.exe"), "x");
+File.WriteAllText(Path.Combine(steamDir, "steamapps", "common", "My Game", "unins000.exe"), "x");
+var vdfPaths = GameLibraryScanner.ParseVdfPaths("\"folders\"\n{\n\t\"0\"\t\t\"C:\\\\SteamLib\"\n}");
+Check(vdfPaths.Any(p => p.Contains("SteamLib")), "#11: libraryfolders.vdf paths parsed");
+var steamGames = GameLibraryScanner.ScanSteam(steamDir);
+Check(steamGames.Any(g => g.DisplayName == "My Game" && g.ExeNames.Contains("game.exe") && !g.ExeNames.Contains("unins000.exe")),
+      "#11: Steam manifest + exe detected, helper exes skipped");
+string epicDir = Path.Combine(tmpDir, "epic");
+Directory.CreateDirectory(epicDir);
+File.WriteAllText(Path.Combine(epicDir, "abc.item"),
+    "{\"DisplayName\": \"Fortnite\", \"LaunchExecutable\": \"FortniteClient-Win64-Shipping.exe\"}");
+var epicGames = GameLibraryScanner.ScanEpic(epicDir);
+Check(epicGames.Any(g => g.DisplayName == "Fortnite" && g.BestExe == "fortniteclient-win64-shipping.exe"),
+      "#11: Epic manifest detected with exe name");
+
+// #12: overlay verdict depends on the capture, not on overlays merely running
+Check(SystemAudit.OverlayItem(Array.Empty<string>(), Fakes.MkCapture("Independent Flip")).Status == AuditStatus.Ok,
+      "#12: no overlays running -> Ok");
+Check(SystemAudit.OverlayItem(new[] { "Discord" }, Fakes.MkCapture("Independent Flip")).Status == AuditStatus.Info,
+      "#12: overlays running, capture not composed -> Info");
+Check(SystemAudit.OverlayItem(new[] { "Discord" }, Fakes.MkCapture("Composed by DWM")).Status == AuditStatus.Warn,
+      "#12: overlays running AND capture composed -> Warn");
+Check(SystemAudit.OverlayItem(new[] { "Discord" }, null).Status == AuditStatus.Info,
+      "#12: overlays running, no capture -> Info (not a warning)");
+
+// #17: update-check version comparison
+Check(UpdateChecker.IsNewer("1.3.0", "1.2.0") && !UpdateChecker.IsNewer("1.2.0", "1.3.0")
+      && !UpdateChecker.IsNewer("1.2.0", "1.2.0") && UpdateChecker.IsNewer("v1.3.0-beta1", "1.2.0")
+      && !UpdateChecker.IsNewer("garbage", "1.2.0"),
+      "#17: IsNewer compares versions, ignores prerelease suffix, rejects garbage");
+
+// #25: residency override for the parking check
+var ev25 = new ParkingHealthEvaluator { WarmUp = TimeSpan.Zero, MinSamples = 3 };
+ev25.StartSession(DateTime.Now);
+for (int i = 1; i <= 5; i++)
+    ev25.Add(DateTime.Now.AddSeconds(i), 0.0, vCacheUtilPct: 40, freqUtilPct: 2);   // 0% parked, but workload on V-Cache
+Check(ev25.Status == DriverHealthStatus.Healthy && ev25.ResidencyConfirmed,
+      "#25: unparked cores with confirmed V-Cache residency -> Healthy (no false warning)");
+Check(ev25.VerdictNote != null, "#25: verdict explains the residency override");
+var ev25b = new ParkingHealthEvaluator { WarmUp = TimeSpan.Zero, MinSamples = 3 };
+ev25b.StartSession(DateTime.Now);
+for (int i = 1; i <= 5; i++)
+    ev25b.Add(DateTime.Now.AddSeconds(i), 0.0);   // no residency data at all
+Check(ev25b.Status == DriverHealthStatus.NotParking && !ev25b.ResidencyConfirmed,
+      "#25: unparked cores without residency data still warn");
+var ev25c = new ParkingHealthEvaluator { WarmUp = TimeSpan.Zero, MinSamples = 3 };
+ev25c.StartSession(DateTime.Now);
+for (int i = 1; i <= 5; i++)
+    ev25c.Add(DateTime.Now.AddSeconds(i), 0.0, vCacheUtilPct: 5, freqUtilPct: 45);  // workload on frequency CCD
+Check(ev25c.Status == DriverHealthStatus.NotParking, "#25: workload NOT on V-Cache -> still warns");
+
+
+// ===================== v1.3 review round 1 (REVIEW-v1.3-chatgpt-findings.md) =====================
+
+// R4-B1: an event snapshot taken BEFORE a tick pinned discord must not drop discord's restore record
+var sR1 = new FakeSource();
+sR1.Add(30, 1, "Game", ALL); sR1.Add(10, 1, "chrome", ALL);
+var stR1 = new FakeStartSource();
+var jR1 = new PinJournal(Path.Combine(tmpDir, "r4b1", "pinned.json"));
+var eR1 = new PinningEngine(topo, bgCfg, sR1, jR1, stR1) { GameSettleDelay = TimeSpan.Zero };
+eR1.Tick(ct); stR1.Start(); eR1.SetRunningForTests(true);
+sR1.Add(12, 1, "chrome", ALL);                       // the app whose start raises the event
+bool firedR1 = false;
+sR1.AfterSnapshot = () =>
+{
+    if (firedR1) return; firedR1 = true;
+    sR1.Add(11, 1, "discord", 0xF0);                 // discord starts after the event's snapshot was copied...
+    eR1.Tick(ct);                                    // ...and a poll pins it before the event applies
+};
+stR1.Raise(12, "chrome.exe");
+sR1.AfterSnapshot = null;
+Check(sR1[11].Mask == FQ && eR1.GetPinned().Any(x => x.Pid == 11), "R4-B1: a poll's pin survives an older event snapshot (in memory)");
+Check(jR1.Load(out var esR1) == JournalReadStatus.Ok && esR1.Any(x => x.Pid == 11), "R4-B1: ... and in the journal");
+Check(sR1[12].Mask == FQ, "R4-B1: the event still pins the app that started");
+sR1.Remove(30); eR1.Tick(ct);
+Check(sR1[11].Mask == 0xF0, "R4-B1: ... and is restored to its original at game exit");
+
+// R4-B2d: an event pass acts only on the process that started (others wait for the tick)
+var sR2d = new FakeSource();
+sR2d.Add(30, 1, "Game", ALL);
+var stR2d = new FakeStartSource();
+var eR2d = new PinningEngine(topo, bgCfg, sR2d, null, stR2d) { GameSettleDelay = TimeSpan.Zero };
+eR2d.Tick(ct); stR2d.Start(); eR2d.SetRunningForTests(true);
+sR2d.Add(11, 1, "discord", ALL); sR2d.Add(10, 1, "chrome", ALL);
+stR2d.Raise(10, "chrome.exe");
+Check(sR2d[10].Mask == FQ && sR2d[11].Mask == ALL, "R4-B2d: event pins only the notified PID");
+eR2d.Tick(ct);
+Check(sR2d[11].Mask == FQ, "R4-B2d: the tick (backstop) pins the rest");
+
+// R4-B2a: the game exits before the notification is handled -> nothing is pinned
+var sR2 = new FakeSource();
+sR2.Add(30, 1, "Game", ALL);
+var stR2 = new FakeStartSource();
+var eR2 = new PinningEngine(topo, bgCfg, sR2, null, stR2) { GameSettleDelay = TimeSpan.Zero };
+eR2.Tick(ct); stR2.Start(); eR2.SetRunningForTests(true);
+sR2.Add(10, 1, "chrome", ALL); sR2.Add(11, 1, "discord", ALL);
+sR2.Remove(30);                                      // game gone, no tick yet
+stR2.Raise(10, "chrome.exe");
+Check(sR2[10].Mask == ALL && sR2[11].Mask == ALL && eR2.PendingRestoreCount == 0, "R4-B2: no event pin once the game has exited");
+// R4-B2b: a known game descendant whose launcher and root vanished is not pinned by an event
+var sR2b = new FakeSource();
+sR2b.Add(30, 1, "Game", ALL); sR2b.Add(31, 30, "Launcher", ALL); sR2b.Add(32, 31, "chrome", ALL);
+var stR2b = new FakeStartSource();
+var eR2b = new PinningEngine(topo, bgCfg, sR2b, null, stR2b) { GameSettleDelay = TimeSpan.Zero };
+eR2b.Tick(ct); stR2b.Start(); eR2b.SetRunningForTests(true);
+sR2b.Remove(30); sR2b.Remove(31);
+int opensR2b = sR2b[32].AllOpens;
+stR2b.Raise(32, "chrome.exe");
+Check(sR2b[32].Mask == ALL && sR2b[32].AllOpens == opensR2b, "R4-B2: former game descendant not opened by an event after the game exited");
+// R4-B2c: an in-flight event cannot pin after Stop() returned true (real loop)
+var sR2c = new FakeSource();
+sR2c.Add(30, 1, "Game", ALL);
+var stR2c = new FakeStartSource();
+var eR2c = new PinningEngine(topo, bgCfg, sR2c, null, stR2c) { GameSettleDelay = TimeSpan.Zero };
+eR2c.Start();
+Check(WaitFor(() => eR2c.State == EngineState.Protecting), "R4-B2c setup: protecting");
+sR2c.Add(10, 1, "chrome", 0xF);
+int tidR2c = Environment.CurrentManagedThreadId;
+bool firedR2c = false, stoppedR2c = false;
+sR2c.AfterSnapshot = () =>
+{
+    if (firedR2c || Environment.CurrentManagedThreadId != tidR2c) return;
+    firedR2c = true;
+    stoppedR2c = eR2c.Stop();                        // pause while the callback holds its snapshot
+};
+stR2c.Raise(10, "chrome.exe");
+sR2c.AfterSnapshot = null;
+Check(firedR2c && stoppedR2c && !eR2c.IsRunning, "R4-B2c setup: stop returned true while the callback was in flight");
+Check(sR2c[10].Mask == 0xF && eR2c.PendingRestoreCount == 0, "R4-B2c: no pin after a successful Stop()");
+
+// R4-B2e: an event in flight when protection starts stopping (session not yet closed) does not pin
+var sR2e = new FakeSource();
+sR2e.Add(30, 1, "Game", ALL);
+var stR2e = new FakeStartSource();
+var eR2e = new PinningEngine(topo, bgCfg, sR2e, null, stR2e) { GameSettleDelay = TimeSpan.Zero };
+eR2e.Tick(ct); stR2e.Start(); eR2e.SetRunningForTests(true);
+sR2e.Add(10, 1, "chrome", 0xF);
+bool firedR2e = false;
+sR2e.AfterSnapshot = () => { if (firedR2e) return; firedR2e = true; eR2e.SetRunningForTests(false); };
+stR2e.Raise(10, "chrome.exe");
+sR2e.AfterSnapshot = null;
+Check(firedR2e && sR2e[10].Mask == 0xF, "R4-B2e: no event pin once Stop has begun (game still listed as current)");
+
+// R4-B3: Protect=false game keeps its process tree excluded (no open, no sweep)
+var cfgR3 = chromeCfg.Clone(); cfgR3.Games.Add("other.exe");
+cfgR3.Profiles.Add(new GameProfile { Exe = "other.exe", Protect = false }); cfgR3.Normalize();
+var sR3 = new FakeSource();
+sR3.Add(30, 1, "Game", ALL); sR3.Add(40, 1, "other", ALL); sR3.Add(41, 40, "Launcher", ALL);
+sR3.Add(42, 41, "chrome", FQ); sR3.Add(43, 41, "chrome", 0xF);
+var eR3 = Eng(topo, cfgR3, sR3, null);
+eR3.Tick(ct);                                        // session for game.exe; other.exe's tree seen
+sR3.Remove(30); sR3.Remove(41);
+eR3.Tick(ct);                                        // protected game exits, disabled-profile game still runs
+eR3.RestoreAllByName();
+Check(sR3[42].AllOpens == 0 && sR3[42].Mask == FQ && sR3[43].AllOpens == 0,
+      "R4-B3: descendants of a running Protect=false game are never opened (emergency sweep)");
+sR3.Remove(40); eR3.Tick(ct); eR3.RestoreAllByName();
+Check(sR3[42].Mask == ALL, "R4-B3: once no listed game runs, the former descendant is eligible again");
+
+// R4-B4: game handoff - the new game's profile applies before any further write
+var cfgR4 = chromeCfg.Clone(); cfgR4.Games.Add("other.exe");
+cfgR4.Profiles.Add(new GameProfile { Exe = "other.exe", RemoveApps = new() { "chrome.exe" } }); cfgR4.Normalize();
+var sR4 = new FakeSource();
+sR4.Add(30, 1, "Game", ALL);
+var eR4 = Eng(topo, cfgR4, sR4, null);
+eR4.Tick(ct);
+sR4.Remove(30); sR4.Add(31, 1, "other", ALL); sR4.Add(10, 1, "chrome", 0xF);
+eR4.Tick(ct);
+Check(sR4[10].Mask == 0xF && (eR4.CurrentGame ?? "").Contains("other", StringComparison.OrdinalIgnoreCase),
+      $"R4-B4: handoff to other.exe uses its profile (chrome untouched, current={eR4.CurrentGame})");
+// overlap keeps the existing game stable
+var sR4b = new FakeSource();
+sR4b.Add(30, 1, "Game", ALL);
+var eR4b = Eng(topo, cfgR4, sR4b, null);
+eR4b.Tick(ct); sR4b.Add(31, 1, "other", ALL); eR4b.Tick(ct);
+Check((eR4b.CurrentGame ?? "").Contains("game", StringComparison.OrdinalIgnoreCase), "R4-B4: overlapping games keep the active session");
+
+// R4-B5a: a lowered priority is not lost when its reset fails once during self-managed handover
+var sR5 = new FakeSource();
+sR5.Add(30, 1, "Game", ALL); sR5.Add(10, 1, "chrome", ALL);
+var eR5 = Eng(topo, prioCfg, sR5, null);
+eR5.Tick(ct);
+sR5[10].Mask = 0xF0; sR5[10].DenyPriority = true;
+eR5.Tick(ct);
+sR5[10].DenyPriority = false;
+sR5.Remove(30); eR5.Tick(ct);
+Check(sR5[10].Priority == System.Diagnostics.ProcessPriorityClass.Normal && sR5[10].Mask == 0xF0,
+      "R4-B5: priority put back after a failed first attempt; self-set mask kept");
+// R4-B5b: the user's latest mask is kept even without a tick between the change and the game exit
+var sR5b = new FakeSource();
+sR5b.Add(30, 1, "Game", ALL); sR5b.Add(10, 1, "chrome", 0xF);
+var eR5b = Eng(topo, chromeCfg, sR5b, null);
+eR5b.Tick(ct);
+sR5b[10].Mask = 0xF0; sR5b.Remove(30);
+eR5b.Tick(ct);
+Check(sR5b[10].Mask == 0xF0, "R4-B5: final restore does not overwrite a mask changed after pinning");
+
+// R4-B7: torn tail and invalid rows in the session history
+string histR7 = Path.Combine(tmpDir, "history-torn.jsonl");
+File.WriteAllText(histR7, "{bad");
+var logR7 = new SessionLog(histR7);
+logR7.Append(new SessionInfo("cod.exe", DateTime.Now.AddMinutes(-30), 2, TimeSpan.FromMinutes(20), 2));
+Check(logR7.Load().Count == 1, "R4-B7: a torn tail does not swallow the next valid session");
+logR7.Append(new SessionInfo("cs2.exe", DateTime.Now.AddMinutes(-5), 1, TimeSpan.FromMinutes(3), 1));
+Check(logR7.Load().Count == 2, "R4-B7: ... nor the one after it");
+File.AppendAllText(histR7, "{\"Game\":\"game.exe\"}\n{\"Game\":\"x.exe\",\"Started\":\"2026-01-01T00:00:00\",\"DurationMinutes\":-5}\n");
+var rowsR7 = logR7.Load();
+Check(rowsR7.Count == 2 && logR7.LastRejected == 3, $"R4-B7: rows without a valid date or duration are rejected and counted ({rowsR7.Count}, rejected {logR7.LastRejected})");
+Check(GameLibraryScanner.IsHelperExe("BattlEye_Launcher.exe") && GameLibraryScanner.IsHelperExe("EasyAntiCheat_Setup.exe")
+      && !GameLibraryScanner.IsHelperExe("Peacemaker.exe"), "F8: helper filter is case-insensitive and does not drop names merely containing 'eac'");
+Check(SystemAudit.OverlayItem(new[] { "Discord" }, Fakes.MkCapture(null!)).Status == AuditStatus.Info,
+      "F8: a capture without a present mode is treated as unknown (no exception)");
+Check(AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"ConfigVersion\":2}", out _)?.Games.Contains("cod.exe") == true,
+      "F3: a valid export imports");
+Check(AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"ConfigVersion\":99}", out var why3) == null && why3.Contains("newer"),
+      "F3: a newer config version is rejected");
+Check(AppConfig.ParseImport("{\"Games\":[\"  \",\"\"],\"BackgroundApps\":[\"chrome.exe\"]}", out _) == null,
+      "F3: games that normalize to nothing are rejected");
+Check(AppConfig.ParseImport("{\"Games\":null,\"BackgroundApps\":[\"chrome.exe\"]}", out _) == null,
+      "F3a: Games:null is rejected");
+Check(AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"BackgroundApps\":null}", out var whyBg) == null && whyBg.Contains("Background"),
+      "F3a: BackgroundApps:null is rejected (never silently clears the list)");
+Check(AppConfig.ParseImport("{\"Games\":[\"cod.exe\"],\"BackgroundApps\":[],\"Profiles\":null}", out _)?.Profiles.Count == 0,
+      "F3a: Profiles:null imports as no profiles (v1.2 exports)");
+Check(AppConfig.ParseImport("[1,2", out _) == null, "F3: broken JSON is rejected without throwing");
+Check(new SessionRecord("g", DateTime.Now, 1, 90, 1).Duration == "1h 30m" && new SessionRecord("g", DateTime.Now, 1, 59.6, 1).Duration == "1h 0m",
+      "F5: duration formatted from whole minutes (90 -> 1h 30m)");
+
+// F4: one favourable sample followed by a long stretch without utilisation data does not confirm residency
+var evF4 = new ParkingHealthEvaluator { WarmUp = TimeSpan.Zero, MinSamples = 3 };
+var t0F4 = DateTime.Now;
+evF4.StartSession(t0F4);
+evF4.Add(t0F4.AddSeconds(1), 0.0, vCacheUtilPct: 60, freqUtilPct: 5);
+for (int i = 2; i <= 110; i++) evF4.Add(t0F4.AddSeconds(i), 0.0);
+Check(!evF4.ResidencyConfirmed && evF4.Status == DriverHealthStatus.NotParking,
+      "F4: stale/insufficient residency evidence expires and never confirms steering");
+
+
+// ===================== v1.3 verification round 1 (REVIEW-v1.3-chatgpt-verify-round1.md) =====================
+
+// V1a: the active game is removed from Games while it keeps running -> session ends, its pins restored, nothing new written
+var cfgV1 = bgCfg.Clone(); cfgV1.Games.Add("other.exe"); cfgV1.Normalize();
+var sV1 = new FakeSource();
+sV1.Add(30, 1, "Game", ALL); sV1.Add(12, 1, "discord", ALL);
+var eV1 = Eng(topo, cfgV1, sV1, null);
+eV1.Tick(ct);
+Check(sV1[12].Mask == FQ, "V1a setup: discord pinned in the game.exe session");
+var cfgV1b = cfgV1.Clone(); cfgV1b.Games.RemoveAll(g => g.StartsWith("game", StringComparison.OrdinalIgnoreCase)); cfgV1b.Normalize();
+eV1.UpdateConfig(cfgV1b);
+sV1.Add(10, 30, "chrome", 0xF); sV1.Add(11, 1, "discord", 0xF0);
+eV1.Tick(ct);
+Check(eV1.State != EngineState.Protecting && eV1.CurrentGame == null, $"V1a: removed active game ends the session (state {eV1.State}, current {eV1.CurrentGame})");
+Check(sV1[10].Mask == 0xF && sV1[10].AllOpens == 0 && sV1[11].Mask == 0xF0 && sV1[12].Mask == ALL,
+      "V1a: no new opens/writes after removal; the old session's pins are restored");
+// V1b: removed active game + a listed successor whose profile excludes chrome
+var cfgV1c = bgCfg.Clone(); cfgV1c.Games.Add("other.exe");
+cfgV1c.Profiles.Add(new GameProfile { Exe = "other.exe", RemoveApps = new() { "chrome.exe" } }); cfgV1c.Normalize();
+var sV1c = new FakeSource();
+sV1c.Add(30, 1, "Game", ALL);
+var eV1c = Eng(topo, cfgV1c, sV1c, null);
+eV1c.Tick(ct);
+var cfgV1d = cfgV1c.Clone(); cfgV1d.Games.RemoveAll(g => g.StartsWith("game", StringComparison.OrdinalIgnoreCase)); cfgV1d.Normalize();
+eV1c.UpdateConfig(cfgV1d);
+sV1c.Add(31, 1, "other", ALL); sV1c.Add(10, 1, "chrome", 0xF);
+eV1c.Tick(ct); eV1c.Tick(ct);
+Check(sV1c[10].Mask == 0xF && (eV1c.CurrentGame ?? "").Contains("other", StringComparison.OrdinalIgnoreCase),
+      $"V1b: successor's profile applies after the active game was removed (current {eV1c.CurrentGame})");
+
+// V2: a poll whose snapshot is retaken must re-validate the session before pinning
+foreach (bool successor in new[] { false, true })
+{
+    var cfgV2 = bgCfg.Clone(); cfgV2.Games.Add("other.exe");
+    cfgV2.Profiles.Add(new GameProfile { Exe = "other.exe", RemoveApps = new() { "chrome.exe" } }); cfgV2.Normalize();
+    var sV2 = new FakeSource();
+    sV2.Add(30, 1, "Game", ALL);
+    var stV2 = new FakeStartSource();
+    var eV2 = new PinningEngine(topo, cfgV2, sV2, null, stV2) { GameSettleDelay = TimeSpan.Zero };
+    eV2.Tick(ct); stV2.Start(); eV2.SetRunningForTests(true);
+    bool firedV2 = false; ulong chromeBeforeResume = 0;
+    sV2.AfterSnapshot = () =>
+    {
+        if (firedV2) return; firedV2 = true;                      // the steady poll holds its copied snapshot
+        sV2.Remove(30);
+        if (successor) sV2.Add(31, 1, "other", ALL);
+        sV2.Add(10, 1, "chrome", 0xF); sV2.Add(11, 1, "discord", 0xF0);
+        stV2.Raise(11, "discord.exe");                           // declines (game gone) but forces a retake
+        chromeBeforeResume = sV2[10].Mask;
+    };
+    eV2.Tick(ct);                                                // the held poll resumes
+    sV2.AfterSnapshot = null;
+    string tag = successor ? "successor other.exe" : "no game";
+    Check(firedV2 && chromeBeforeResume == 0xF && sV2[10].Mask == 0xF && sV2[10].AllOpens == 0 && sV2[11].Mask == 0xF0,
+          $"V2 ({tag}): refreshed poll does not pin under the old game's policy");
+    Check(!string.Equals(eV2.CurrentGame, "game.exe", StringComparison.OrdinalIgnoreCase),
+          $"V2 ({tag}): the old game is no longer reported (current {eV2.CurrentGame})");
+    eV2.Tick(ct);
+    Check(sV2[10].Mask == 0xF, $"V2 ({tag}): next poll still respects the successor policy / no game");
+}
+
+// V-gen: a stale event from game A must not write in game B's session, even after B's pins were restored
+var sVg = new FakeSource();
+sVg.Add(30, 1, "Game", ALL);
+var cfgVg = bgCfg.Clone(); cfgVg.Games.Add("other.exe"); cfgVg.Normalize();
+var stVg = new FakeStartSource();
+var eVg = new PinningEngine(topo, cfgVg, sVg, null, stVg) { GameSettleDelay = TimeSpan.Zero };
+eVg.Tick(ct); stVg.Start(); eVg.SetRunningForTests(true);
+sVg.Add(10, 1, "chrome", 0xF);
+bool firedVg = false;
+sVg.AfterSnapshot = () =>
+{
+    if (firedVg) return; firedVg = true;          // A's chrome callback holds its snapshot
+    sVg.Remove(30); sVg.Add(31, 1, "other", ALL);
+    eVg.Tick(ct);                                 // handoff: A ends, B starts and pins chrome
+    eVg.RestoreAllByName();                       // emergency restore in B: chrome back to 0xF
+};
+stVg.Raise(10, "chrome.exe");
+sVg.AfterSnapshot = null;
+Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.OrdinalIgnoreCase) && sVg[10].Mask == 0xF,
+      "V-gen: an event admitted in game A never writes in game B's session");
+
+
+// UI resources: string keys must never shadow theme keys (styles, brushes). A string merged into
+// Application.Resources under a Style's key makes {StaticResource X} resolve to the string and the
+// window fails to load ("Set property ... Style threw an exception", 1.3.0 test build).
+{
+    string? root = AppContext.BaseDirectory;
+    while (root != null && !File.Exists(Path.Combine(root, "X3DCorePinner.sln"))) root = Path.GetDirectoryName(root);
+    if (root == null) Console.WriteLine("SKIP  UI resource key check (source tree not found)");
+    else
+    {
+        string ui = Path.Combine(root, "src", "X3DCorePinner");
+        static HashSet<string> Keys(string file) =>
+            System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), "x:Key=\"([^\"]+)\"")
+                .Select(m => m.Groups[1].Value).ToHashSet();
+        var en = Keys(Path.Combine(ui, "Resources", "Strings.en.xaml"));
+        var es = Keys(Path.Combine(ui, "Resources", "Strings.es.xaml"));
+        var other = Directory.EnumerateFiles(ui, "*.xaml", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.Combine("Resources", "Strings.")) && !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
+                        && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
+            .SelectMany(Keys).ToHashSet();
+        var clash = en.Union(es).Intersect(other).OrderBy(k => k).ToList();
+        // Version: core assembly (shown in About and the log), app assembly and manifest must agree.
+        string V(string rel, string pattern) =>
+            System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(root, rel)), pattern).Groups[1].Value;
+        string vApp = V(Path.Combine("src", "X3DCorePinner", "X3DCorePinner.csproj"), "<Version>([^<]+)</Version>");
+        string vCore = V(Path.Combine("src", "X3DCorePinner.Core", "X3DCorePinner.Core.csproj"), "<Version>([^<]+)</Version>");
+        string vManifest = V(Path.Combine("src", "X3DCorePinner", "app.manifest"), "assemblyIdentity[^>]*version=\"([0-9.]+)\"");
+        Check(vApp.Length > 0 && vApp == vCore && vManifest.StartsWith(vApp),
+              $"Version: app {vApp}, core {vCore}, manifest {vManifest} agree");
+        Check(clash.Count == 0, "UI: no string key shadows a theme/style key" + (clash.Count > 0 ? " (" + string.Join(", ", clash) + ")" : ""));
+        Check(en.SetEquals(es), $"UI: English and Spanish string keys match ({en.Count}/{es.Count})");
+        string mw = File.ReadAllText(Path.Combine(ui, "MainWindow.xaml"));
+        var dyn = System.Text.RegularExpressions.Regex.Matches(mw, @"\{DynamicResource ([A-Za-z0-9_]+)\}").Select(m => m.Groups[1].Value).Distinct().ToList();
+        var missing = dyn.Where(k => !en.Contains(k) && !other.Contains(k)).ToList();
+        Check(missing.Count == 0, "UI: every DynamicResource in MainWindow resolves" + (missing.Count > 0 ? " (" + string.Join(", ", missing) + ")" : ""));
+    }
+}
+
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
 return fails;
 
 // ---------------------------------------------------------------- fakes
+
+sealed class Fakes
+{
+    public static FrameResult MkCapture(string mode) => new("cod.exe", "t", DateTime.Now, true, "c.csv", 100, 60, 40, 30, 16,
+        null, null, null, mode, 100, "CPU", "v");
+}
+
+sealed class FakeStartSource : IProcessStartSource
+{
+    public event Action<int, string>? ProcessStarted;
+    public bool IsAvailable { get; private set; }
+    public void Start() => IsAvailable = true;
+    public void Stop() => IsAvailable = false;
+    public void Dispose() { }
+    public void Raise(int pid, string name) => ProcessStarted?.Invoke(pid, name);
+}
 
 sealed class FakeProc
 {
@@ -639,8 +1220,14 @@ sealed class FakeSource : IProcessSource
     public bool FailSnapshot;
     /// <summary>Called with the 1-based snapshot number before each snapshot is taken.</summary>
     public Action<int>? BeforeSnapshot;
+    /// <summary>Called after the snapshot list was copied, before it is returned (stale-snapshot races).</summary>
+    public Action? AfterSnapshot;
     /// <summary>With ReplaceOnOpen: the replacement's creation time equals the snapshot time (boundary case).</summary>
     public bool ReplaceAtSameTime;
+    /// <summary>With ReplaceOnOpen: the replacement's creation time is EARLIER than the listed one.</summary>
+    public bool ReplaceEarlier;
+    /// <summary>Simulate a snapshot source without creation times (Toolhelp fallback).</summary>
+    public bool OmitCreateTime;
     private long _snapTime;
     /// <summary>Simulates PID reuse between the snapshot and OpenProcess for the given PIDs.</summary>
     public Func<int, bool>? ReplaceOnOpen;
@@ -650,6 +1237,12 @@ sealed class FakeSource : IProcessSource
         _p[pid] = new FakeProc { Pid = pid, Parent = parent, Name = name, Mask = mask, Deny = deny, Start = ++_clock };
     public void Remove(int pid) => _p.Remove(pid);
     public long CurrentTime() { _snapTime = ++_clock; return _snapTime; }
+    public ProcessQuery? Query(int pid)
+    {
+        if (!_p.TryGetValue(pid, out var x)) return null;
+        x.QueryOpens++;
+        return new ProcessQuery(x.Start, x.Mask);
+    }
     public long? GetStartTime(int pid)
     {
         if (!_p.TryGetValue(pid, out var x)) return null;
@@ -661,13 +1254,16 @@ sealed class FakeSource : IProcessSource
         SnapshotCalls++;
         BeforeSnapshot?.Invoke(SnapshotCalls);
         if (FailSnapshot) throw new System.ComponentModel.Win32Exception(5, "snapshot failed (test)");
-        return _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name)).ToList();
+        var list = _p.Values.Select(x => new ProcEntry(x.Pid, x.Parent, x.Name, OmitCreateTime ? 0 : x.Start)).ToList();
+        AfterSnapshot?.Invoke();
+        return list;
     }
     public IProcessHandle? Open(int pid)
     {
         if (!_p.TryGetValue(pid, out var x)) return null;
         if (ReplaceOnOpen?.Invoke(pid) == true)
-            _p[pid] = x = new FakeProc { Pid = pid, Parent = x.Parent, Name = x.Name, Mask = x.Mask, Start = ReplaceAtSameTime ? _snapTime : ++_clock };
+            _p[pid] = x = new FakeProc { Pid = pid, Parent = x.Parent, Name = x.Name, Mask = x.Mask,
+                Start = ReplaceEarlier ? x.Start - 1 : ReplaceAtSameTime ? _snapTime : ++_clock };
         x.OpenCalls++;
         if (x.Deny) throw new UnauthorizedAccessException("Access is denied.");
         return new H(x, this);

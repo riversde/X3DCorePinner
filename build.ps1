@@ -5,7 +5,9 @@
 .DESCRIPTION
     1. Checks for the .NET 8 SDK (offers the winget command if missing).
     2. Runs the core self-tests (tests\CoreCheck).
-    3. Publishes a self-contained, single-file win-x64 build (no .NET needed on target PCs).
+    3. Publishes a self-contained, single-file win-x64 build (no .NET needed on target PCs),
+       plus a small framework-dependent single-file build (~1-2 MB, needs the free
+       .NET 8 Desktop Runtime: winget install Microsoft.DotNet.DesktopRuntime.8).
     4. Adds README, LICENSE, CHANGELOG and portable.flag.
     5. Creates dist\X3DCorePinner-v<version>-win-x64.zip (portable) and a .sha256 file.
     6. If Inno Setup 6 is installed, creates dist\X3DCorePinner-v<version>-setup.exe (+ .sha256).
@@ -78,6 +80,16 @@ Write-Step "Publishing self-contained single-file ($Runtime)"
     -o $out
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)." }
 
+# ------------------------------------------------------------------ publish (light)
+$lightOut = Join-Path $dist 'X3DCorePinner-light'
+Write-Step "Publishing framework-dependent single-file ($Runtime, needs .NET 8 Desktop Runtime)"
+& dotnet publish 'src\X3DCorePinner\X3DCorePinner.csproj' `
+    -c $Configuration -r $Runtime --self-contained false `
+    -p:PublishSingleFile=true `
+    -p:DebugType=none `
+    -o $lightOut
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish (light) failed ($LASTEXITCODE)." }
+
 # ------------------------------------------------------------------ package
 Write-Step 'Packaging'
 Copy-Item 'README.md', 'LICENSE', 'CHANGELOG.md' -Destination $out
@@ -95,6 +107,14 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $hash = Get-Sha256 $zip
 Set-Content -Path "$zip.sha256" -Value "$hash  $(Split-Path $zip -Leaf)" -Encoding ASCII
+
+# Light package: same docs, small exe.
+Copy-Item 'README.md', 'LICENSE', 'CHANGELOG.md' -Destination $lightOut
+$lightZip = Join-Path $dist "X3DCorePinner-v$version-$Runtime-light.zip"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($lightOut, $lightZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+$lightHash = Get-Sha256 $lightZip
+Set-Content -Path "$lightZip.sha256" -Value "$lightHash  $(Split-Path $lightZip -Leaf)" -Encoding ASCII
 
 # ------------------------------------------------------------------ installer (Inno Setup 6)
 Write-Step 'Building installer (Inno Setup 6)'
@@ -126,6 +146,8 @@ Write-Host ''
 Write-Host "EXE : $($exe.FullName)  ($([math]::Round($exe.Length / 1MB, 1)) MB)" -ForegroundColor Green
 Write-Host "ZIP : $zip" -ForegroundColor Green
 Write-Host "SHA256: $hash" -ForegroundColor Green
+Write-Host "LIGHT : $lightZip  ($([math]::Round((Get-Item (Join-Path $lightOut 'X3DCorePinner.exe')).Length / 1MB, 1)) MB exe)" -ForegroundColor Green
+Write-Host "SHA256: $lightHash" -ForegroundColor Green
 if ($setup) {
     Write-Host "SETUP : $setup  ($([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB)" -ForegroundColor Green
     Write-Host "SHA256: $setupHash" -ForegroundColor Green

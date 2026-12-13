@@ -27,12 +27,12 @@
                 <Image Source="Assets/app.ico" Width="34" Height="34" Margin="0,0,12,0" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="X3D Core Pinner" FontSize="18" FontWeight="SemiBold" />
-                    <TextBlock x:Name="HeaderCpu" Style="{StaticResource Sub}" Text="Detecting CPU..." />
+                    <TextBlock x:Name="HeaderCpu" Style="{StaticResource Sub}" Text="{DynamicResource Detecting_CPU}" />
                 </StackPanel>
                 <Border x:Name="StatusPill" Grid.Column="2" CornerRadius="14" Padding="14,6" Background="#1F2937" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="StatusDot" Width="9" Height="9" Fill="{StaticResource SubTextBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
-                        <TextBlock x:Name="StatusPillText" Text="Starting" FontWeight="SemiBold" />
+                        <TextBlock x:Name="StatusPillText" Text="{DynamicResource Starting}" FontWeight="SemiBold" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -42,7 +42,7 @@
         <TabControl Grid.Row="1" x:Name="Nav" Style="{StaticResource NavTabControl}" SelectionChanged="Nav_SelectionChanged">
 
             <!-- ==================================================== DASHBOARD -->
-            <TabItem Header="Dashboard" Style="{StaticResource NavItem}">
+            <TabItem Header="{DynamicResource Dashboard}" Style="{StaticResource NavItem}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
 
@@ -53,13 +53,13 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock x:Name="StatusTitle" Style="{StaticResource H1}" Text="Starting..." />
+                                    <TextBlock x:Name="StatusTitle" Style="{StaticResource H1}" Text="{DynamicResource Starting_2}" />
                                     <TextBlock x:Name="StatusDetail" Style="{StaticResource Sub}" Margin="0,6,0,0" Text="" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="BtnToggle" Style="{StaticResource PrimaryButton}" Content="Pause protection" Click="BtnToggle_Click" />
-                                    <Button x:Name="BtnRestore" Style="{StaticResource DangerButton}" Content="Emergency restore" Margin="0"
-                                            ToolTip="Set every listed background app back to all CPU cores right now."
+                                    <Button x:Name="BtnToggle" Style="{StaticResource PrimaryButton}" Content="{DynamicResource Pause_protection}" Click="BtnToggle_Click" />
+                                    <Button x:Name="BtnRestore" Style="{StaticResource DangerButton}" Content="{DynamicResource Emergency_restore}" Margin="0"
+                                            ToolTip="{DynamicResource Set_every_listed_background_app_back_to_all_CPU}"
                                             Click="BtnRestore_Click" />
                                 </StackPanel>
                             </Grid>
@@ -74,10 +74,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="Restored after an unexpected exit" FontWeight="SemiBold" Foreground="{StaticResource InfoBrush}" />
+                                    <TextBlock Text="{DynamicResource Restored_after_an_unexpected_exit}" FontWeight="SemiBold" Foreground="{StaticResource InfoBrush}" />
                                     <TextBlock x:Name="RecoveryBannerText" Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Button Grid.Column="1" Content="Dismiss" VerticalAlignment="Center" Margin="12,0,0,0" Click="BtnDismissRecovery_Click" />
+                                <Button Grid.Column="1" Content="{DynamicResource Dismiss}" VerticalAlignment="Center" Margin="12,0,0,0" Click="BtnDismissRecovery_Click" />
                             </Grid>
                         </Border>
 
@@ -90,10 +90,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="The V-Cache driver is not parking the frequency CCD" FontWeight="SemiBold" Foreground="{StaticResource WarnBrush}" />
+                                    <TextBlock Text="{DynamicResource The_V_Cache_driver_is_not_parking_the_frequency}" FontWeight="SemiBold" Foreground="{StaticResource WarnBrush}" />
                                     <TextBlock x:Name="DriverBannerText" Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Button Grid.Column="1" Content="Open Diagnostics" VerticalAlignment="Center" Margin="12,0,0,0" Click="BtnOpenDiagnostics_Click" />
+                                <Button Grid.Column="1" Content="{DynamicResource Open_Diagnostics}" VerticalAlignment="Center" Margin="12,0,0,0" Click="BtnOpenDiagnostics_Click" />
                             </Grid>
                         </Border>
 
@@ -107,7 +107,7 @@
                             <!-- CPU / CCD load -->
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
-                                    <TextBlock Style="{StaticResource H2}" Text="CPU and CCD load (live)" />
+                                    <TextBlock Style="{StaticResource H2}" Text="{DynamicResource CPU_and_CCD_load_live}" />
                                     <TextBlock x:Name="CpuName" FontWeight="SemiBold" Text="-" />
                                     <TextBlock x:Name="CpuTopo" Style="{StaticResource Sub}" Margin="0,4,0,12" Text="-" />
                                     <ItemsControl x:Name="CcdList">
@@ -127,14 +127,14 @@
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
-                                    <TextBlock Style="{StaticResource Sub}" Text="While a game runs, AMD's driver parks the frequency CCD and the game uses the V-Cache CCD. X3D Core Pinner moves your background apps to the frequency CCD so they stop competing with the game." />
+                                    <TextBlock Style="{StaticResource Sub}" Text="{DynamicResource While_a_game_runs_AMD_s_driver_parks_the_frequen}" />
                                 </StackPanel>
                             </Border>
 
                             <!-- Session -->
                             <Border Grid.Column="2" Style="{StaticResource Card}">
                                 <StackPanel>
-                                    <TextBlock Style="{StaticResource H2}" Text="Current session" />
+                                    <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Current_session}" />
                                     <Grid Margin="0,4,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -142,27 +142,30 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel>
-                                            <TextBlock Style="{StaticResource Sub}" Text="Game" />
+                                            <TextBlock Style="{StaticResource Sub}" Text="{DynamicResource Game}" />
                                             <TextBlock x:Name="SessGame" Style="{StaticResource Metric}" FontSize="18" Text="-" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1">
-                                            <TextBlock Style="{StaticResource Sub}" Text="Running for" />
+                                            <TextBlock Style="{StaticResource Sub}" Text="{DynamicResource Running_for}" />
                                             <TextBlock x:Name="SessTime" Style="{StaticResource Metric}" Text="-" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
-                                            <TextBlock Style="{StaticResource Sub}" Text="Apps pinned" />
+                                            <TextBlock Style="{StaticResource Sub}" Text="{DynamicResource Apps_pinned}" />
                                             <TextBlock x:Name="SessPinned" Style="{StaticResource Metric}" Text="0" />
                                         </StackPanel>
                                     </Grid>
-                                    <TextBlock Style="{StaticResource H2}" Text="Settings" Margin="0,22,0,6" />
-                                    <CheckBox x:Name="ChkStartup" Style="{StaticResource Switch}" Content="Start with Windows (in the tray, no UAC prompt)" Click="ChkStartup_Click" />
-                                    <CheckBox x:Name="ChkNotify" Style="{StaticResource Switch}" Content="Show notifications" Click="Settings_Click" />
-                                    <CheckBox x:Name="ChkLowerPrio" Style="{StaticResource Switch}" Content="Also lower pinned apps to Below Normal priority" Click="Settings_Click" />
-                                    <CheckBox x:Name="ChkCloseToTray" Style="{StaticResource Switch}" Content="Closing the window keeps it running in the tray" Click="Settings_Click" />
+                                    <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Settings}" Margin="0,22,0,6" />
+                                    <CheckBox x:Name="ChkStartup" Style="{StaticResource Switch}" Content="{DynamicResource Start_with_Windows_in_the_tray_no_UAC_prompt}" Click="ChkStartup_Click" />
+                                    <CheckBox x:Name="ChkNotify" Style="{StaticResource Switch}" Content="{DynamicResource Show_notifications}" Click="Settings_Click" />
+                                    <CheckBox x:Name="ChkLowerPrio" Style="{StaticResource Switch}" Content="{DynamicResource Also_lower_pinned_apps_to_Below_Normal_priority}" Click="Settings_Click" />
+                                    <CheckBox x:Name="ChkCloseToTray" Style="{StaticResource Switch}" Content="{DynamicResource Closing_the_window_keeps_it_running_in_the_tray}" Click="Settings_Click" />
+                                    <CheckBox x:Name="ChkUpdates" Style="{StaticResource Switch}" Content="{DynamicResource Check_for_updates_at_startup_notify_only_one_HTT}" Click="Settings_Click"
+                                              ToolTip="{DynamicResource Off_by_default_When_on_X3D_Core_Pinner_asks_the}" />
+                                    <CheckBox x:Name="ChkHotkey" Style="{StaticResource Switch}" Content="{DynamicResource Ctrl_Alt_P_pauses_resumes_protection}" Click="Settings_Click" />
                                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                        <TextBlock Text="Check for new processes every" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Check_for_new_processes_every}" VerticalAlignment="Center" />
                                         <TextBox x:Name="TxtInterval" Width="48" Margin="8,0" TextAlignment="Center" LostFocus="TxtInterval_LostFocus" />
-                                        <TextBlock Text="seconds" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource seconds}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -172,8 +175,12 @@
             </TabItem>
 
             <!-- ==================================================== GAMES -->
-            <TabItem Header="Games" Style="{StaticResource NavItem}">
+            <TabItem Header="{DynamicResource Games}" Style="{StaticResource NavItem}">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="240" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="18" />
@@ -182,21 +189,21 @@
                     <Border Style="{StaticResource Card}">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top">
-                                <TextBlock Style="{StaticResource H2}" Text="Games" />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Games}" />
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,10"
-                                           Text="Protection turns on while any of these executables runs. The game itself is never modified." />
+                                           Text="{DynamicResource Protection_turns_on_while_any_of_these_executabl}" />
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="TxtGame" KeyDown="TxtGame_KeyDown" ToolTip="Executable name, e.g. cod.exe" />
-                                    <Button Grid.Column="1" Content="Add" Margin="8,0,0,0" Click="BtnAddGame_Click" />
+                                    <TextBox x:Name="TxtGame" KeyDown="TxtGame_KeyDown" ToolTip="{DynamicResource Executable_name_e_g_cod_exe}" />
+                                    <Button Grid.Column="1" Content="{DynamicResource Add}" Margin="8,0,0,0" Click="BtnAddGame_Click" />
                                 </Grid>
                             </StackPanel>
                             <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
-                                <Button Content="Remove selected" Click="BtnRemoveGame_Click" />
-                                <Button Content="Reset to defaults" Click="BtnResetGames_Click" />
+                                <Button Content="{DynamicResource Remove_selected}" Click="BtnRemoveGame_Click" />
+                                <Button Content="{DynamicResource Reset_to_defaults}" Click="BtnResetGames_Click" />
                             </StackPanel>
                             <ListBox x:Name="LstGames" SelectionMode="Extended" />
                         </DockPanel>
@@ -204,21 +211,72 @@
                     <Border Grid.Column="2" Style="{StaticResource Card}">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top">
-                                <TextBlock Style="{StaticResource H2}" Text="Running processes" />
-                                <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,10" Text="Start your game, refresh, select it and add it." />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Running_processes}" />
+                                <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,10" Text="{DynamicResource Start_your_game_refresh_select_it_and_add_it}" />
                             </StackPanel>
                             <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
-                                <Button Content="Refresh" Click="BtnRefreshRunning_Click" />
-                                <Button Style="{StaticResource PrimaryButton}" Content="Add as game" Click="BtnAddRunningGame_Click" />
+                                <Button Content="{DynamicResource Refresh}" Click="BtnRefreshRunning_Click" />
+                                <Button Style="{StaticResource PrimaryButton}" Content="{DynamicResource Add_as_game}" Click="BtnAddRunningGame_Click" />
                             </StackPanel>
                             <ListBox x:Name="LstRunningGames" SelectionMode="Extended" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- #11: games found in launcher libraries (suggestions only - you confirm) -->
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Installed_games_Steam_Epic}" Margin="0,0,16,0" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource PrimaryButton}" Content="{DynamicResource Scan_libraries}" Click="BtnScanLibraries_Click" />
+                                <Button Content="{DynamicResource Add_selected_as_games}" Margin="8,0,0,0" Click="BtnAddSuggested_Click" />
+                                <TextBlock x:Name="ScanStatus" Style="{StaticResource Sub}" Margin="12,0,0,0" VerticalAlignment="Center" Text="" />
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Margin="0,8,0,0" FontSize="11"
+                                       Text="{DynamicResource Read_only_scan_of_the_launchers_own_metadata_Not}" />
+                            <DataGrid x:Name="GridSuggestions" AutoGenerateColumns="False" CanUserAddRows="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="{DynamicResource Game}" Binding="{Binding DisplayName}" Width="2*" />
+                                    <DataGridTextColumn Header="{DynamicResource Source}" Binding="{Binding Source}" Width="*" />
+                                    <DataGridTextColumn Header="{DynamicResource Suggested_exe}" Binding="{Binding ExeText}" Width="2*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- #10: per-game profiles -->
+                    <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource Card}" Margin="0">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Game_profiles}" Margin="0,0,16,0" VerticalAlignment="Center" />
+                                <Button Content="{DynamicResource Add_profile_for_selected_game}" Click="BtnAddProfile_Click" />
+                                <Button Content="{DynamicResource Remove_profile}" Margin="8,0,0,0" Click="BtnRemoveProfile_Click" />
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Margin="0,8,0,0" FontSize="11"
+                                       Text="{DynamicResource Overrides_for_one_game_only_Lower_priority_Defau}" />
+                            <DataGrid x:Name="GridProfiles" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="False" CellEditEnding="GridProfiles_CellEditEnding">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="{DynamicResource Game}" Binding="{Binding Exe}" Width="1.5*" IsReadOnly="True" />
+                                    <DataGridCheckBoxColumn Header="{DynamicResource Protect}" Binding="{Binding Protect}" Width="*" />
+                                    <DataGridComboBoxColumn Header="{DynamicResource Lower_priority}" SelectedValueBinding="{Binding LowerPriorityText}" Width="*">
+                                        <DataGridComboBoxColumn.ItemsSource>
+                                            <x:Array Type="sys:String" xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+                                                <sys:String>Default</sys:String>
+                                                <sys:String>On</sys:String>
+                                                <sys:String>Off</sys:String>
+                                            </x:Array>
+                                        </DataGridComboBoxColumn.ItemsSource>
+                                    </DataGridComboBoxColumn>
+                                    <DataGridTextColumn Header="{DynamicResource Add_apps}" Binding="{Binding AddAppsText}" Width="1.5*" />
+                                    <DataGridTextColumn Header="{DynamicResource Remove_apps}" Binding="{Binding RemoveAppsText}" Width="1.5*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
                         </DockPanel>
                     </Border>
                 </Grid>
             </TabItem>
 
             <!-- ==================================================== BACKGROUND APPS -->
-            <TabItem Header="Background apps" Style="{StaticResource NavItem}">
+            <TabItem Header="{DynamicResource Background_apps}" Style="{StaticResource NavItem}">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="3*" />
@@ -233,21 +291,21 @@
                     <Border Style="{StaticResource Card}">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top">
-                                <TextBlock Style="{StaticResource H2}" Text="Background apps" />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Background_apps}" />
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,10"
-                                           Text="Moved to the frequency CCD while a game runs, then restored. Apps stay open. System, security and anti-cheat processes are always skipped." />
+                                           Text="{DynamicResource Moved_to_the_frequency_CCD_while_a_game_runs_the}" />
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="TxtApp" KeyDown="TxtApp_KeyDown" ToolTip="Executable name, e.g. discord.exe" />
-                                    <Button Grid.Column="1" Content="Add" Margin="8,0,0,0" Click="BtnAddApp_Click" />
+                                    <TextBox x:Name="TxtApp" KeyDown="TxtApp_KeyDown" ToolTip="{DynamicResource Executable_name_e_g_discord_exe}" />
+                                    <Button Grid.Column="1" Content="{DynamicResource Add}" Margin="8,0,0,0" Click="BtnAddApp_Click" />
                                 </Grid>
                             </StackPanel>
                             <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
-                                <Button Content="Remove selected" Click="BtnRemoveApp_Click" />
-                                <Button Content="Reset to defaults" Click="BtnResetApps_Click" />
+                                <Button Content="{DynamicResource Remove_selected}" Click="BtnRemoveApp_Click" />
+                                <Button Content="{DynamicResource Reset_to_defaults}" Click="BtnResetApps_Click" />
                             </StackPanel>
                             <ListBox x:Name="LstApps" SelectionMode="Extended" />
                         </DockPanel>
@@ -256,12 +314,12 @@
                     <Border Grid.Column="2" Style="{StaticResource Card}">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top">
-                                <TextBlock Style="{StaticResource H2}" Text="Running processes" />
-                                <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,10" Text="Pick apps you keep open while gaming." />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Running_processes}" />
+                                <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,10" Text="{DynamicResource Pick_apps_you_keep_open_while_gaming}" />
                             </StackPanel>
                             <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
-                                <Button Content="Refresh" Click="BtnRefreshRunning_Click" />
-                                <Button Style="{StaticResource PrimaryButton}" Content="Add as background app" Click="BtnAddRunningApp_Click" />
+                                <Button Content="{DynamicResource Refresh}" Click="BtnRefreshRunning_Click" />
+                                <Button Style="{StaticResource PrimaryButton}" Content="{DynamicResource Add_as_background_app}" Click="BtnAddRunningApp_Click" />
                             </StackPanel>
                             <ListBox x:Name="LstRunningApps" SelectionMode="Extended" />
                         </DockPanel>
@@ -269,14 +327,14 @@
 
                     <Border Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource Card}" Margin="0">
                         <DockPanel>
-                            <TextBlock DockPanel.Dock="Top" Style="{StaticResource H2}" Text="Pinned right now" />
+                            <TextBlock DockPanel.Dock="Top" Style="{StaticResource H2}" Text="{DynamicResource Pinned_right_now}" />
                             <DataGrid x:Name="GridPinned">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Process" Binding="{Binding Name}" Width="2*" />
-                                    <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="*" />
-                                    <DataGridTextColumn Header="Original affinity" Binding="{Binding OriginalMaskHex}" Width="2*" />
-                                    <DataGridTextColumn Header="Priority lowered" Binding="{Binding PriorityLowered}" Width="*" />
-                                    <DataGridTextColumn Header="Pinned at" Binding="{Binding PinnedAtText}" Width="*" />
+                                    <DataGridTextColumn Header="{DynamicResource Process}" Binding="{Binding Name}" Width="2*" />
+                                    <DataGridTextColumn Header="{DynamicResource PID}" Binding="{Binding Pid}" Width="*" />
+                                    <DataGridTextColumn Header="{DynamicResource Original_affinity}" Binding="{Binding OriginalMaskHex}" Width="2*" />
+                                    <DataGridTextColumn Header="{DynamicResource Priority_lowered}" Binding="{Binding PriorityLowered}" Width="*" />
+                                    <DataGridTextColumn Header="{DynamicResource Pinned_at}" Binding="{Binding PinnedAtText}" Width="*" />
                                 </DataGrid.Columns>
                             </DataGrid>
                         </DockPanel>
@@ -285,7 +343,7 @@
             </TabItem>
 
             <!-- ==================================================== DIAGNOSTICS -->
-            <TabItem Header="Diagnostics" Style="{StaticResource NavItem}">
+            <TabItem Header="{DynamicResource Diagnostics}" Style="{StaticResource NavItem}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -296,11 +354,11 @@
                     <Border Style="{StaticResource Card}">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top">
-                                <TextBlock Style="{StaticResource H2}" Text="System audit" />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource System_audit}" />
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,10"
-                                           Text="V-Cache driver, power plan, Game Mode, background capture, MPO, windowed-game optimizations and overlays." />
+                                           Text="{DynamicResource V_Cache_driver_power_plan_Game_Mode_background_c}" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                    <Button Style="{StaticResource PrimaryButton}" x:Name="BtnAudit" Content="Run audit" Click="BtnAudit_Click" />
+                                    <Button Style="{StaticResource PrimaryButton}" x:Name="BtnAudit" Content="{DynamicResource Run_audit}" Click="BtnAudit_Click" />
                                 </StackPanel>
                             </StackPanel>
                             <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -333,21 +391,21 @@
                     <Border Grid.Column="2" Style="{StaticResource Card}">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top">
-                                <TextBlock Style="{StaticResource H2}" Text="Top CPU users" />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Top_CPU_users}" />
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,10"
-                                           Text="5-second sample, % of total CPU (one thread = 100 / logical CPUs). Run it while your game is open to see what competes with it." />
+                                           Text="{DynamicResource 5_second_sample_of_total_CPU_one_thread_100_logi}" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                    <Button Style="{StaticResource PrimaryButton}" x:Name="BtnTopCpu" Content="Sample 5 seconds" Click="BtnTopCpu_Click" />
+                                    <Button Style="{StaticResource PrimaryButton}" x:Name="BtnTopCpu" Content="{DynamicResource Sample_5_seconds}" Click="BtnTopCpu_Click" />
                                 </StackPanel>
                             </StackPanel>
                             <DataGrid x:Name="GridTopCpu">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Process" Binding="{Binding Name}" Width="2*" />
-                                    <DataGridTextColumn Header="CPU %" Binding="{Binding CpuPct}" Width="*" />
-                                    <DataGridTextColumn Header="Threads" Binding="{Binding Threads}" Width="*" />
-                                    <DataGridTextColumn Header="Count" Binding="{Binding Instances}" Width="*" />
-                                    <DataGridTextColumn Header="Game" Binding="{Binding IsGame}" Width="*" />
-                                    <DataGridTextColumn Header="Pinned list" Binding="{Binding IsBackgroundTarget}" Width="*" />
+                                    <DataGridTextColumn Header="{DynamicResource Process}" Binding="{Binding Name}" Width="2*" />
+                                    <DataGridTextColumn Header="{DynamicResource CPU}" Binding="{Binding CpuPct}" Width="*" />
+                                    <DataGridTextColumn Header="{DynamicResource Threads}" Binding="{Binding Threads}" Width="*" />
+                                    <DataGridTextColumn Header="{DynamicResource Count}" Binding="{Binding Instances}" Width="*" />
+                                    <DataGridTextColumn Header="{DynamicResource Game}" Binding="{Binding IsGame}" Width="*" />
+                                    <DataGridTextColumn Header="{DynamicResource Pinned_list}" Binding="{Binding IsBackgroundTarget}" Width="*" />
                                 </DataGrid.Columns>
                             </DataGrid>
                         </DockPanel>
@@ -356,14 +414,14 @@
             </TabItem>
 
             <!-- ==================================================== FRAME ANALYSIS -->
-            <TabItem Header="Frame analysis" Style="{StaticResource NavItem}">
+            <TabItem Header="{DynamicResource Frame_analysis}" Style="{StaticResource NavItem}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource H2}" Text="Frame analysis (Intel PresentMon)" />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Frame_analysis_Intel_PresentMon}" />
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,0,0,12"
-                                           Text="Measures real FPS, 1% and 0.1% lows, CPU vs GPU time per frame and whether a borderless game is sent straight to the display (Independent Flip). A/B mode captures once with protection paused and once with it on, then compares. PresentMon (MIT license, by Intel) is downloaded from its official GitHub on first use." />
+                                           Text="{DynamicResource Measures_real_FPS_1_and_0_1_lows_CPU_vs_GPU_time}" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -374,46 +432,46 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Game exe" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <TextBlock Text="{DynamicResource Game_exe}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                     <TextBox Grid.Column="1" x:Name="TxtFaGame" />
-                                    <Button Grid.Column="2" Content="Detect" Margin="8,0,16,0" Click="BtnFaDetect_Click" />
-                                    <TextBlock Grid.Column="3" Text="Seconds" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <Button Grid.Column="2" Content="{DynamicResource Detect}" Margin="8,0,16,0" Click="BtnFaDetect_Click" />
+                                    <TextBlock Grid.Column="3" Text="{DynamicResource Seconds}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                     <TextBox Grid.Column="4" x:Name="TxtFaSeconds" Text="60" TextAlignment="Center" />
                                     <StackPanel Grid.Column="5" Orientation="Horizontal" Margin="12,0,0,0">
-                                        <Button x:Name="BtnFaCapture" Style="{StaticResource PrimaryButton}" Content="Start capture" Click="BtnFaCapture_Click" />
-                                        <Button x:Name="BtnFaAb" Content="A/B: protection off vs on" Margin="8,0,0,0" Click="BtnFaAb_Click"
-                                                ToolTip="Captures twice: first with protection paused, then with protection on. Play the same scene for both." />
+                                        <Button x:Name="BtnFaCapture" Style="{StaticResource PrimaryButton}" Content="{DynamicResource Start_capture}" Click="BtnFaCapture_Click" />
+                                        <Button x:Name="BtnFaAb" Content="{DynamicResource A_B_protection_off_vs_on}" Margin="8,0,0,0" Click="BtnFaAb_Click"
+                                                ToolTip="{DynamicResource Captures_twice_first_with_protection_paused_then}" />
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock x:Name="FaProgress" Style="{StaticResource Sub}" Margin="0,12,0,0" Text="Start your game, get into a match, then press Start capture and return to the game." />
+                                <TextBlock x:Name="FaProgress" Style="{StaticResource Sub}" Margin="0,12,0,0" Text="{DynamicResource Start_your_game_get_into_a_match_then_press_Star}" />
                             </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource Card}" x:Name="FaResults" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource H2}" Text="Results" />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Results}" />
                                 <UniformGrid Columns="7" Margin="0,4,0,4">
-                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="Average FPS" /><TextBlock x:Name="FaFps" Style="{StaticResource Metric}" Text="-" /></StackPanel>
-                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="1% low FPS" /><TextBlock x:Name="FaLow" Style="{StaticResource Metric}" Text="-" /></StackPanel>
-                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="0.1% low FPS" /><TextBlock x:Name="FaLow01" Style="{StaticResource Metric}" Text="-" /></StackPanel>
-                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="Frame time" /><TextBlock x:Name="FaFrame" Style="{StaticResource Metric}" Text="-" /></StackPanel>
-                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="CPU busy / frame" /><TextBlock x:Name="FaCpu" Style="{StaticResource Metric}" Text="-" /></StackPanel>
-                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="GPU busy / frame" /><TextBlock x:Name="FaGpu" Style="{StaticResource Metric}" Text="-" /></StackPanel>
-                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="Display latency" /><TextBlock x:Name="FaLat" Style="{StaticResource Metric}" Text="-" /></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="{DynamicResource Average_FPS}" /><TextBlock x:Name="FaFps" Style="{StaticResource Metric}" Text="-" /></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="{DynamicResource 1_low_FPS}" /><TextBlock x:Name="FaLow" Style="{StaticResource Metric}" Text="-" /></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="{DynamicResource 0_1_low_FPS}" /><TextBlock x:Name="FaLow01" Style="{StaticResource Metric}" Text="-" /></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="{DynamicResource Frame_time}" /><TextBlock x:Name="FaFrame" Style="{StaticResource Metric}" Text="-" /></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="{DynamicResource CPU_busy_frame}" /><TextBlock x:Name="FaCpu" Style="{StaticResource Metric}" Text="-" /></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="{DynamicResource GPU_busy_frame}" /><TextBlock x:Name="FaGpu" Style="{StaticResource Metric}" Text="-" /></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Sub}" Text="{DynamicResource Display_latency}" /><TextBlock x:Name="FaLat" Style="{StaticResource Metric}" Text="-" /></StackPanel>
                                 </UniformGrid>
                                 <TextBlock x:Name="FaLowsDef" Style="{StaticResource Sub}" Margin="0,0,0,12" FontSize="11" />
-                                <TextBlock Text="Frame time (worst frame per point - spikes are stutters)" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Frame_time_worst_frame_per_point_spikes_are_stut}" FontWeight="SemiBold" />
                                 <Border Height="130" Margin="0,6,0,4" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4">
                                     <Canvas x:Name="FaGraph" ClipToBounds="True" SizeChanged="FaGraph_SizeChanged" />
                                 </Border>
                                 <TextBlock x:Name="FaGraphCaption" Style="{StaticResource Sub}" Margin="0,0,0,12" FontSize="11" />
-                                <TextBlock Text="Bottleneck" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Bottleneck}" FontWeight="SemiBold" />
                                 <TextBlock x:Name="FaBottleneck" Style="{StaticResource Sub}" Margin="0,2,0,10" />
-                                <TextBlock Text="Present path" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Present_path}" FontWeight="SemiBold" />
                                 <TextBlock x:Name="FaVerdict" Style="{StaticResource Sub}" Margin="0,2,0,4" />
                                 <TextBlock x:Name="FaModes" Style="{StaticResource Sub}" Margin="0,0,0,10" />
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Content="Open reports folder" Click="BtnOpenReports_Click" />
+                                    <Button Content="{DynamicResource Open_reports_folder}" Click="BtnOpenReports_Click" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -421,17 +479,17 @@
                         <!-- A/B comparison -->
                         <Border Style="{StaticResource Card}" x:Name="FaAbResults" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource H2}" Text="A/B comparison: protection off (A) vs on (B)" />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource A_B_comparison_protection_off_A_vs_on_B}" />
                                 <TextBlock x:Name="FaAbSummary" Style="{StaticResource Sub}" Margin="0,0,0,10" TextWrapping="Wrap" />
                                 <Grid Margin="0,0,0,4">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Metric" FontWeight="SemiBold" />
-                                    <TextBlock Grid.Column="1" Text="A (off)" FontWeight="SemiBold" />
-                                    <TextBlock Grid.Column="2" Text="B (on)" FontWeight="SemiBold" />
-                                    <TextBlock Grid.Column="3" Text="Change" FontWeight="SemiBold" />
-                                    <TextBlock Grid.Column="4" Text="Result" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource Lbl_Metric}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="1" Text="{DynamicResource A_off}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="2" Text="{DynamicResource B_on}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="3" Text="{DynamicResource Change}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="4" Text="{DynamicResource Result}" FontWeight="SemiBold" />
                                 </Grid>
                                 <ItemsControl x:Name="FaAbList">
                                     <ItemsControl.ItemTemplate>
@@ -450,15 +508,15 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,10,0,0" FontSize="11" TextWrapping="Wrap"
-                                           Text="Changes under 1% are shown as 'same' (normal run-to-run noise). For a solid answer, repeat the A/B run on the same map and mode." />
+                                           Text="{DynamicResource Changes_under_1_are_shown_as_same_normal_run_to}" />
                             </StackPanel>
                         </Border>
 
                         <!-- Saved results -->
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource H2}" Text="Recent captures" />
-                                <TextBlock x:Name="FaHistoryEmpty" Style="{StaticResource Sub}" Text="No saved captures yet. Every capture is saved to the reports folder (CSV + JSON)." />
+                                <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Recent_captures}" />
+                                <TextBlock x:Name="FaHistoryEmpty" Style="{StaticResource Sub}" Text="{DynamicResource No_saved_captures_yet_Every_capture_is_saved_to}" />
                                 <ItemsControl x:Name="FaHistory">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
@@ -472,14 +530,39 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- ==================================================== LOGS -->
-            <TabItem Header="Logs" Style="{StaticResource NavItem}">
+            <!-- ==================================================== HISTORY (#9) -->
+            <TabItem Header="{DynamicResource History}" Style="{StaticResource NavItem}">
                 <Border Style="{StaticResource Card}" Margin="0">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
-                            <TextBlock Style="{StaticResource H2}" Text="Activity log" Margin="0,0,16,0" VerticalAlignment="Center" />
-                            <Button Content="Open logs folder" Click="BtnOpenLogs_Click" />
-                            <Button Content="Open data folder" Click="BtnOpenData_Click" />
+                            <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Session_history}" Margin="0,0,16,0" VerticalAlignment="Center" />
+                            <Button Content="{DynamicResource Refresh}" Click="BtnRefreshHistory_Click" />
+                            <Button Content="{DynamicResource Open_reports_folder}" Margin="8,0,0,0" Click="BtnOpenReports_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="HistoryEmpty" DockPanel.Dock="Top" Style="{StaticResource Sub}"
+                                   Text="{DynamicResource No_game_sessions_recorded_yet_Every_finished_ses}" Margin="0,0,0,8" />
+                        <DataGrid x:Name="GridHistory" AutoGenerateColumns="False" CanUserAddRows="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="{DynamicResource Game}" Binding="{Binding Game}" Width="2*" />
+                                <DataGridTextColumn Header="{DynamicResource Started}" Binding="{Binding StartedText}" Width="*" />
+                                <DataGridTextColumn Header="{DynamicResource Duration}" Binding="{Binding Duration}" Width="*" />
+                                <DataGridTextColumn Header="{DynamicResource Apps_pinned}" Binding="{Binding ProcessesPinned}" Width="*" />
+                                <DataGridTextColumn Header="{DynamicResource Restored}" Binding="{Binding ProcessesRestored}" Width="*" />
+                                <DataGridTextColumn Header="{DynamicResource Frame_capture_during_session}" Binding="{Binding CaptureText}" Width="2*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Border>
+            </TabItem>
+
+            <!-- ==================================================== LOGS -->
+            <TabItem Header="{DynamicResource Logs}" Style="{StaticResource NavItem}">
+                <Border Style="{StaticResource Card}" Margin="0">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                            <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Activity_log}" Margin="0,0,16,0" VerticalAlignment="Center" />
+                            <Button Content="{DynamicResource Open_logs_folder}" Click="BtnOpenLogs_Click" />
+                            <Button Content="{DynamicResource Open_data_folder}" Click="BtnOpenData_Click" />
                         </StackPanel>
                         <TextBox x:Name="TxtLog" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas" FontSize="12"
                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" />
@@ -488,7 +571,7 @@
             </TabItem>
 
             <!-- ==================================================== ABOUT -->
-            <TabItem Header="About" Style="{StaticResource NavItem}">
+            <TabItem Header="{DynamicResource About}" Style="{StaticResource NavItem}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel MaxWidth="760" HorizontalAlignment="Left">
                         <Border Style="{StaticResource Card}">
@@ -496,20 +579,27 @@
                                 <TextBlock Style="{StaticResource H1}" Text="X3D Core Pinner" />
                                 <TextBlock x:Name="AboutVersion" Style="{StaticResource Sub}" Margin="0,4,0,14" />
                                 <TextBlock TextWrapping="Wrap" Margin="0,0,0,10"
-                                           Text="On dual-CCD Ryzen X3D CPUs (7950X3D, 7900X3D, 9950X3D, 9900X3D) only one CCD has the extra 3D V-Cache. While you play, AMD's driver parks the other CCD so the game lands on the cache cores - but every background app (browser, Discord, launchers, RGB and monitoring tools) lands there too and competes with the game." />
+                                           Text="{DynamicResource On_dual_CCD_Ryzen_X3D_CPUs_7950X3D_7900X3D_9950X}" />
                                 <TextBlock TextWrapping="Wrap" Margin="0,0,0,10"
-                                           Text="X3D Core Pinner watches for your games and, only while one is running, moves the background apps you choose to the frequency CCD. When the game closes, every app goes back to its original affinity. The game process, Windows, security and anti-cheat processes are never touched." />
+                                           Text="{DynamicResource X3D_Core_Pinner_watches_for_your_games_and_only}" />
                                 <TextBlock TextWrapping="Wrap" Margin="0,0,0,14" Foreground="{StaticResource WarnBrush}"
-                                           Text="Results depend on the game and system. Measure before and after with Frame analysis. Provided as-is, without warranty (MIT License)." />
+                                           Text="{DynamicResource Results_depend_on_the_game_and_system_Measure_be}" />
                                 <TextBlock>
-                                    <Run Text="Source code and releases: " />
+                                    <Run Text="{DynamicResource Source_code_and_releases}" />
                                     <Hyperlink x:Name="RepoLink" NavigateUri="https://github.com/riversde/X3DCorePinner" RequestNavigate="Hyperlink_RequestNavigate" Foreground="{StaticResource AccentBrush}">
                                         <Run x:Name="RepoLinkText" Text="github.com/riversde/X3DCorePinner" />
                                     </Hyperlink>
                                 </TextBlock>
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,14,0,0"
-                                           Text="Frame analysis uses Intel PresentMon (MIT License, github.com/GameTechDev/PresentMon), downloaded on demand and not bundled." />
-                                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="Made by PR FRAG. Not affiliated with AMD, Intel, NVIDIA or any game publisher." />
+                                           Text="{DynamicResource Frame_analysis_uses_Intel_PresentMon_MIT_License}" />
+                                <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" Text="{DynamicResource Made_by_PR_FRAG_Not_affiliated_with_AMD_Intel_NV}" />
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <TextBlock Style="{StaticResource H2}" Text="{DynamicResource Settings}" Margin="0,0,16,0" VerticalAlignment="Center" />
+                                    <Button Content="{DynamicResource Export_settings}" Click="BtnExportConfig_Click"
+                                            ToolTip="{DynamicResource Saves_a_copy_of_config_json_games_background_app}" />
+                                    <Button Content="{DynamicResource Import_settings}" Margin="8,0,0,0" Click="BtnImportConfig_Click"
+                                            ToolTip="{DynamicResource Replaces_your_current_settings_with_a_previously}" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>

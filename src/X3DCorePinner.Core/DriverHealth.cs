@@ -22,6 +22,7 @@ public enum DriverHealthStatus
 public sealed class ParkingHealthEvaluator
 {
     private readonly Queue<(DateTime Time, double ParkedPct)> _window = new();
+    private readonly Queue<(DateTime Time, double Margin)> _residency = new();
     private DateTime _sessionStart;
     private DateTime _lastSample;
     private bool _active;
@@ -41,7 +42,39 @@ public sealed class ParkingHealthEvaluator
     /// <summary>NotParking when at least this share of the window's samples is below the threshold.</summary>
     public double UnparkedShareForWarning { get; init; } = 0.8;
 
+    // #25: pinned background apps keep the frequency CCD cores awake, so "0% parked" can be a
+    // false warning even while the driver steers the game correctly. When residency samples are
+    // supplied (V-Cache vs frequency CCD utilisation), a confirmed V-Cache residency overrides
+    // the parking-based verdict.
+    /// <summary>Minimum utilisation margin (V-Cache % minus frequency %) for a residency sample.</summary>
+    public double ResidencyMarginPct { get; init; } = 10;
+
+    /// <summary>Residency confirmed when at least this share of recent samples shows the margin.</summary>
+    public double ResidencyShareForOk { get; init; } = 0.7;
+
     public DriverHealthStatus Status { get; private set; } = DriverHealthStatus.Unknown;
+
+    /// <summary>True when recent utilisation samples show the workload sits on the V-Cache CCD (#25).</summary>
+    public bool ResidencyConfirmed
+    {
+        get
+        {
+            // Enough fresh samples are required; missing evidence never counts as confirmation.
+            if (_residency.Count < MinSamples) return false;
+            return _residency.Count(r => r.Margin >= ResidencyMarginPct) / (double)_residency.Count >= ResidencyShareForOk;
+        }
+    }
+
+    /// <summary>Human-readable explanation of the current verdict, for the UI (#25).</summary>
+    public string? VerdictNote => Status switch
+    {
+        DriverHealthStatus.Healthy when _residency.Count > 0 && ResidencyConfirmed &&
+            (_window.Count == 0 || _window.Average(s => s.ParkedPct) < ParkedThresholdPct) =>
+            "Parking is not measurable while pinned apps keep the frequency CCD awake. CPU load is concentrated on the V-Cache CCD (an aggregate-load heuristic, not a per-game measurement), so no warning is shown.",
+        DriverHealthStatus.NotParking =>
+            "The game may not be steered to the V-Cache CCD. Check Diagnostics: power plan (Balanced), Game Mode, AMD 3D V-Cache driver service.",
+        _ => null
+    };
 
     /// <summary>Average % of frequency-CCD CPUs parked over the current window (null without data).</summary>
     public double? WindowParkedPct => _window.Count == 0 ? null : _window.Average(s => s.ParkedPct);
@@ -49,6 +82,7 @@ public sealed class ParkingHealthEvaluator
     public void StartSession(DateTime now)
     {
         _window.Clear();
+        _residency.Clear();
         _sessionStart = now;
         _active = true;
         Status = DriverHealthStatus.Unknown;
@@ -57,14 +91,26 @@ public sealed class ParkingHealthEvaluator
     public void EndSession()
     {
         _window.Clear();
+        _residency.Clear();
         _active = false;
         Status = DriverHealthStatus.Unknown;
     }
 
-    /// <summary>Feed one sample (null = parking counter unavailable). Returns the current status.</summary>
-    public DriverHealthStatus Add(DateTime time, double? frequencyCcdParkedPct)
+    /// <summary>
+    /// Feed one sample (null = parking counter unavailable). Returns the current status.
+    /// <paramref name="vCacheUtilPct"/> / <paramref name="freqUtilPct"/> are optional utilisation
+    /// readings used for the residency override (#25); pass nulls to keep the old behaviour.
+    /// </summary>
+    public DriverHealthStatus Add(DateTime time, double? frequencyCcdParkedPct,
+        double? vCacheUtilPct = null, double? freqUtilPct = null)
     {
         if (!_active) return Status;
+
+        if (vCacheUtilPct is double v && freqUtilPct is double f && time - _sessionStart >= WarmUp)
+            _residency.Enqueue((time, v - f));
+        // Expire on EVERY observation, so stale residency evidence cannot keep confirming.
+        while (_residency.Count > 0 && time - _residency.Peek().Time > Window) _residency.Dequeue();
+
         if (frequencyCcdParkedPct is not double pct)
         {
             // No reading: once the last real reading is older than the window, the verdict expires.
@@ -83,7 +129,16 @@ public sealed class ParkingHealthEvaluator
 
         if (_window.Count < MinSamples) return Status;
         double unparkedShare = _window.Count(s => s.ParkedPct < ParkedThresholdPct) / (double)_window.Count;
-        Status = unparkedShare >= UnparkedShareForWarning ? DriverHealthStatus.NotParking : DriverHealthStatus.Healthy;
+        if (unparkedShare >= UnparkedShareForWarning)
+        {
+            // #25: unparked cores can be our own pinned apps keeping them busy. If the workload
+            // is confirmed on the V-Cache CCD, the driver IS steering - do not warn.
+            Status = ResidencyConfirmed ? DriverHealthStatus.Healthy : DriverHealthStatus.NotParking;
+        }
+        else
+        {
+            Status = DriverHealthStatus.Healthy;
+        }
         return Status;
     }
 }
@@ -169,7 +224,10 @@ public sealed class DriverHealthWatcher : IDisposable
             {
                 var sample = _monitor.Sample();
                 parked = sample?.Ccds.FirstOrDefault(c => c.Ccd.IsFrequency)?.ParkedPct;
-                if (sample != null) _eval.Add(sample.Time, parked);
+                // #25: same sample carries per-CCD utilisation for the residency override.
+                double? vUtil = sample?.Ccds.FirstOrDefault(c => c.Ccd.IsVCache)?.AvgUtilPct;
+                double? fUtil = sample?.Ccds.FirstOrDefault(c => c.Ccd.IsFrequency)?.AvgUtilPct;
+                if (sample != null) _eval.Add(sample.Time, parked, vUtil, fUtil);
             }
             catch (Exception ex)
             {
@@ -180,7 +238,7 @@ public sealed class DriverHealthWatcher : IDisposable
             {
                 _warnedThisSession = true;
                 Log.Warn($"V-Cache driver check: the frequency CCD is not being parked while the game runs (avg {_eval.WindowParkedPct:0}% parked). " +
-                         "The game may not be steered to the V-Cache CCD. Check Diagnostics: power plan (Balanced), Game Mode, AMD 3D V-Cache driver service.");
+                         (_eval.VerdictNote ?? "The game may not be steered to the V-Cache CCD."));
             }
         }
         if (after != before)

@@ -4,6 +4,29 @@ using System.Text.Json.Serialization;
 
 namespace X3DCorePinner.Core;
 
+/// <summary>
+/// #10: per-game overrides. Keyed by game exe name. Everything optional: an empty profile
+/// changes nothing.
+/// </summary>
+public sealed class GameProfile
+{
+    /// <summary>Game executable this profile belongs to (normalized, lower-case, with .exe).</summary>
+    public string Exe { get; set; } = "";
+
+    /// <summary>Extra background apps pinned for this game only (added to the global list).</summary>
+    public List<string> AddApps { get; set; } = new();
+
+    /// <summary>Background apps NOT pinned for this game (removed from the global list).</summary>
+    public List<string> RemoveApps { get; set; } = new();
+
+    /// <summary>Override the global "lower priority" setting; null = follow the global setting.</summary>
+    public bool? LowerPriority { get; set; }
+
+    /// <summary>False = do not protect while this game runs (some titles run better on the
+    /// frequency CCD). The game stays in the Games list; it simply never starts a session.</summary>
+    public bool Protect { get; set; } = true;
+}
+
 /// <summary>User configuration persisted as JSON (config.json).</summary>
 public sealed class AppConfig
 {
@@ -19,7 +42,24 @@ public sealed class AppConfig
     public bool LowerPriority { get; set; } = false;
     public bool CloseToTray { get; set; } = true;
     public int LogRetentionDays { get; set; } = 14;
-    public int ConfigVersion { get; set; } = 1;
+
+    /// <summary>#9: keep game-session history for this many days (0 = keep everything).</summary>
+    public int SessionRetentionDays { get; set; } = 30;
+
+    /// <summary>#10: per-game overrides, keyed by normalized game exe name.</summary>
+    public List<GameProfile> Profiles { get; set; } = new();
+
+    /// <summary>#17: opt-in update check at startup (notify only; one HTTPS call to the GitHub
+    /// releases API, nothing is sent). Off by default - documented in SECURITY.md.</summary>
+    public bool CheckForUpdates { get; set; } = false;
+
+    /// <summary>#18: global hotkey (Ctrl+Alt+P) pauses / resumes protection. On by default.</summary>
+    public bool GlobalHotkey { get; set; } = true;
+
+    /// <summary>#16: UI language. "auto" follows Windows; "en" / "es" force it.</summary>
+    public string UiLanguage { get; set; } = "auto";
+
+    public int ConfigVersion { get; set; } = 2;
 
     [JsonIgnore]
     public static string FilePath => Path.Combine(AppInfo.ConfigDir, "config.json");
@@ -46,6 +86,7 @@ public sealed class AppConfig
                 var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), JsonOpts);
                 if (cfg != null)
                 {
+                    Migrate(cfg);
                     cfg.Normalize();
                     return cfg;
                 }
@@ -61,11 +102,29 @@ public sealed class AppConfig
         return def;
     }
 
+    /// <summary>
+    /// #10: migration from ConfigVersion 1 (no profiles) to 2. Version 1 files simply gain an
+    /// empty profile list; nothing is lost and no user data is inferred.
+    /// </summary>
+    public static AppConfig Migrate(AppConfig cfg)
+    {
+        if (cfg.ConfigVersion < 2)
+        {
+            cfg.Profiles ??= new List<GameProfile>();
+            cfg.ConfigVersion = 2;
+            Log.Ok("Configuration migrated to version 2 (per-game profiles supported).");
+        }
+        return cfg;
+    }
+
     /// <summary>Deep copy, so the engine thread never shares lists the UI is editing.</summary>
     public AppConfig Clone() =>
         JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(this, JsonOpts), JsonOpts) ?? CreateDefault();
 
-    public void Save()
+    public void Save() => TrySave();
+
+    /// <summary>Save via a temporary file + replace. Returns false (and logs) when it failed.</summary>
+    public bool TrySave()
     {
         try
         {
@@ -74,11 +133,52 @@ public sealed class AppConfig
             string tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
             File.Move(tmp, FilePath, overwrite: true);
+            return true;
         }
         catch (Exception ex)
         {
             Log.Error($"Config save failed: {ex.Message}");
+            return false;
         }
+    }
+
+    /// <summary>Largest settings file accepted by Import (a real config is a few KB).</summary>
+    public const long MaxImportBytes = 1024 * 1024;
+
+    /// <summary>Highest ConfigVersion this build understands.</summary>
+    public const int CurrentConfigVersion = 2;
+
+    /// <summary>
+    /// #18: parse and validate an exported settings file. Returns null with a reason when the
+    /// file is not usable: not JSON, a newer (unknown) config version, or no games left after
+    /// normalization. Never throws.
+    /// </summary>
+    public static AppConfig? ParseImport(string json, out string reason)
+    {
+        reason = "";
+        AppConfig? cfg;
+        try { cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOpts); }
+        catch (Exception ex) { reason = "not a valid settings file (" + ex.Message + ")"; return null; }
+        if (cfg == null) { reason = "the file is empty"; return null; }
+        if (cfg.ConfigVersion > CurrentConfigVersion)
+        {
+            reason = $"it was written by a newer version (config version {cfg.ConfigVersion})";
+            return null;
+        }
+        // Null-field policy: an explicit null for Games or BackgroundApps means a damaged export
+        // (a real export always writes both lists) and is rejected rather than silently clearing
+        // the user's lists. Profiles may be null or absent (exports from v1.2 have none): empty.
+        if (cfg.Games == null) { reason = "the Games list is missing (null)"; return null; }
+        if (cfg.BackgroundApps == null) { reason = "the Background apps list is missing (null)"; return null; }
+        try
+        {
+            cfg.Profiles ??= new List<GameProfile>();
+            Migrate(cfg);
+            cfg.Normalize();
+        }
+        catch (Exception ex) { reason = "its contents are invalid (" + ex.Message + ")"; return null; }
+        if (cfg.Games.Count == 0) { reason = "it contains no games"; return null; }
+        return cfg;
     }
 
     /// <summary>Trim, lower-case, add ".exe", de-duplicate, clamp numbers.</summary>
@@ -90,6 +190,30 @@ public sealed class AppConfig
             .ToList();
         IntervalSeconds = Math.Clamp(IntervalSeconds, 2, 60);
         LogRetentionDays = Math.Clamp(LogRetentionDays, 1, 365);
+        SessionRetentionDays = Math.Clamp(SessionRetentionDays, 0, 365);
+
+        // #10: normalize profiles - exe names normalized, de-duplicated, lists normalized.
+        Profiles = (Profiles ?? new List<GameProfile>())
+            .Where(p => p != null && !string.IsNullOrWhiteSpace(p.Exe))
+            .GroupBy(p => NormalizeExe(p.Exe))
+            .Select(g =>
+            {
+                var p = g.First();
+                p.Exe = g.Key;
+                p.AddApps = NormalizeList(p.AddApps);
+                p.RemoveApps = NormalizeList(p.RemoveApps);
+                return p;
+            })
+            .OrderBy(p => p.Exe, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>#10: the profile for a game exe, or null. Exe may be a full path or bare name.</summary>
+    public GameProfile? ProfileFor(string? gameExe)
+    {
+        if (string.IsNullOrWhiteSpace(gameExe)) return null;
+        string key = NormalizeExe(gameExe);
+        return Profiles.FirstOrDefault(p => string.Equals(p.Exe, key, StringComparison.OrdinalIgnoreCase));
     }
 
     public static string NormalizeExe(string name)
