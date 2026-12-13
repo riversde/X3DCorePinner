@@ -70,7 +70,11 @@ foreach ($leaky in @("https://$secret@github.com/o/r.git", "https://u:$secret@gi
 # repository, and a global url.insteadOf would rewrite the URLs under test. Clear every GIT_*
 # variable for this process, ignore system/global config, and verify the repository git actually
 # resolved is the new temporary one before any remote is changed.
+# The caller's GIT_* settings are saved here and put back exactly in the outer finally, so running
+# this script with & in a developer's shell leaves that shell's git environment unchanged.
+$savedGitEnv = @{}
 foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -like 'GIT_*' })) {
+    $savedGitEnv[$v.Name] = $v.Value
     Remove-Item -Path ("Env:" + $v.Name)
 }
 $env:GIT_CONFIG_NOSYSTEM = '1'
@@ -115,6 +119,9 @@ finally {
     Pop-Location
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     Remove-Item -Force $emptyConfig -ErrorAction SilentlyContinue
+    # Restore the caller's git environment exactly (review v1.4 verify follow-up).
+    foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -like 'GIT_*' })) { Remove-Item -Path ("Env:" + $v.Name) }
+    foreach ($k in $savedGitEnv.Keys) { Set-Item -Path ("Env:" + $k) -Value $savedGitEnv[$k] }
 }
 
 if ($failed -gt 0) { Write-Host "SCRIPT CHECKS FAILED ($failed)" -ForegroundColor Red; exit 1 }

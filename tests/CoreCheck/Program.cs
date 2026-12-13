@@ -1309,6 +1309,8 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
         foreach (var (lang, vals) in new[] { ("en", enV), ("es", esV) })
             foreach (var (k, v) in vals)
             {
+                try { System.Text.CompositeFormat.Parse(v); }      // every entry, with or without placeholders
+                catch (FormatException) { fmtBad.Add($"{lang}:{k} (syntax)"); continue; }
                 var holes = System.Text.RegularExpressions.Regex.Matches(v, @"\{(\d+)(?:,-?\d+)?(?::([^}]*))?\}");
                 if (holes.Count == 0) continue;
                 int max = holes.Select(m => int.Parse(m.Groups[1].Value)).Max();
