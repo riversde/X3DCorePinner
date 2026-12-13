@@ -34,6 +34,13 @@ function Invoke-Native {
     return $LASTEXITCODE
 }
 
+# A remote URL with the user-info part replaced (https://user:token@host/... -> https://***@host/...),
+# so a rejected URL can be shown without leaking a credential embedded in it.
+function Format-RedactedUrl {
+    param([string]$Url)
+    return ($Url -replace '^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@]*@', '$1***@')
+}
+
 # Every effective push URL of 'origin' must be exactly github.com/<login>/<repo> (https or ssh,
 # optional .git). Checks the push URLs (git remote get-url --push --all), not only the fetch URL,
 # because a pushurl can send commits somewhere else. Throws before anything is pushed.
@@ -51,7 +58,7 @@ function Assert-PushTarget {
         $ok = $false
         foreach ($pat in $allowed) { if ($u -imatch $pat) { $ok = $true; break } }
         if (-not $ok) {
-            throw "origin pushes to '$u', not $Owner/$Repo. Fix it (git remote set-url origin https://github.com/$Owner/$Repo.git; remove any other pushurl) and run again. Nothing was pushed."
+            throw "origin pushes to '$(Format-RedactedUrl $u)', not $Owner/$Repo. Fix it (git remote set-url origin https://github.com/$Owner/$Repo.git; remove any other pushurl) and run again. Nothing was pushed."
         }
     }
 }
@@ -141,9 +148,10 @@ Write-Step "Creating GitHub repo $login/$RepoName and pushing"
 $visibility = if ($Private) { '--private' } else { '--public' }
 & gh repo view "$login/$RepoName" *> $null
 if ($LASTEXITCODE -ne 0) {
+    # Create only - no --push: gh would push before the push target could be checked.
+    # The first push goes through Assert-PushTarget below, like every other push.
     Invoke-Native gh @('repo', 'create', "$login/$RepoName", $visibility, '--source', '.', '--remote', 'origin',
-        '--description', 'Keep the Ryzen X3D V-Cache for your game: pins background apps to the frequency CCD while you play.',
-        '--push') | Out-Null
+        '--description', 'Keep the Ryzen X3D V-Cache for your game: pins background apps to the frequency CCD while you play.') | Out-Null
 } else {
     Write-Host 'Repo already exists - pushing to it.' -ForegroundColor Yellow
     # -Private on an existing repo: apply it explicitly (gh repo create is skipped above).
@@ -156,19 +164,20 @@ if ($LASTEXITCODE -ne 0) {
     } else {
         Write-Host "Visibility: $current (unchanged)."
     }
-    # Read back what we just set: never push when -Private did not take effect.
-    if ($Private) {
-        $after = (& gh repo view "$login/$RepoName" --json visibility --jq .visibility).Trim()
-        if ($after -ne 'PRIVATE') { throw "Visibility of $login/$RepoName is '$after', not PRIVATE. Nothing was pushed." }
-    }
-    & git remote get-url origin *> $null
-    if ($LASTEXITCODE -ne 0) {
-        Invoke-Native git @('remote', 'add', 'origin', "https://github.com/$login/$RepoName.git") | Out-Null
-    }
-    # Push only to the repository that was inspected above.
-    Assert-PushTarget -Owner $login -Repo $RepoName
-    Invoke-Native git @('push', '-u', 'origin', 'main') | Out-Null
 }
+# One push path for a new and an existing repository.
+# Read back the visibility: never push when -Private did not take effect.
+if ($Private) {
+    $after = (& gh repo view "$login/$RepoName" --json visibility --jq .visibility).Trim()
+    if ($after -ne 'PRIVATE') { throw "Visibility of $login/$RepoName is '$after', not PRIVATE. Nothing was pushed." }
+}
+& git remote get-url origin *> $null
+if ($LASTEXITCODE -ne 0) {
+    Invoke-Native git @('remote', 'add', 'origin', "https://github.com/$login/$RepoName.git") | Out-Null
+}
+# Push only to the repository that was inspected above.
+Assert-PushTarget -Owner $login -Repo $RepoName
+Invoke-Native git @('push', '-u', 'origin', 'main') | Out-Null
 & gh repo edit "$login/$RepoName" --add-topic ryzen --add-topic x3d --add-topic amd --add-topic gaming --add-topic cpu-affinity --add-topic wpf --add-topic presentmon *> $null
 
 # ------------------------------------------------------------------ release

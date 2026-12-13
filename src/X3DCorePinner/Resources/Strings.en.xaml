@@ -232,4 +232,125 @@ While it runs, your background apps move to the frequency CCD.</sys:String>
     <sys:String xml:space="preserve" x:Key="Graph_Clipped">  |  taller spikes are clipped at the top</sys:String>
     <sys:String x:Key="Msg_Import_Write_Failed">the settings file could not be written (see log)</sys:String>
     <sys:String x:Key="Msg_Import_Engine_Not_Applied">Settings were imported, but protection could not be switched {0} right now. Use the Pause / Resume button.</sys:String>
+    <!-- v1.4 (#30): text from the core library (audit, CPU description, import reasons, A/B note) and remaining UI text -->
+    <sys:String x:Key="Ab_PresentMode_Changed">Present mode changed between captures: A = {0}, B = {1}. That alone changes FPS and latency, so treat this comparison with care.</sys:String>
+    <sys:String x:Key="Audit_Admin_Fail">Not elevated - pinning will fail for most apps.</sys:String>
+    <sys:String x:Key="Audit_Admin_Fix">Restart the app (it requests admin rights).</sys:String>
+    <sys:String x:Key="Audit_Admin_Ok">Running elevated - can change background app affinity.</sys:String>
+    <sys:String x:Key="Audit_BgCapture_Fix">Turn off background recording (or set AppCaptureEnabled = 0).</sys:String>
+    <sys:String x:Key="Audit_BgCapture_On">Enabled - records while you play.</sys:String>
+    <sys:String x:Key="Audit_Cpu_Error">Could not read cache topology: {0}</sys:String>
+    <sys:String x:Key="Audit_Cpu_Fix">Pinning only helps dual-CCD X3D CPUs (7950X3D, 7900X3D, 9950X3D, 9900X3D). Diagnostics still work.</sys:String>
+    <sys:String x:Key="Audit_DriverVersion_Fix">Keep the chipset driver current (amd.com &gt; Drivers &gt; Chipsets); reinstall it after changing the CPU.</sys:String>
+    <sys:String x:Key="Audit_DriverVersion_Missing">Could not find the AMD chipset package or the V-Cache optimizer driver file.</sys:String>
+    <sys:String x:Key="Audit_DriverVersion_Missing_Fix">Install the latest AMD chipset driver (full install).</sys:String>
+    <sys:String x:Key="Audit_Enabled">Enabled.</sys:String>
+    <sys:String x:Key="Audit_GameBar_Missing">Not installed (or not found for this user).</sys:String>
+    <sys:String x:Key="Audit_GameBar_Missing_Fix">Install Xbox Game Bar from the Microsoft Store. AMD's V-Cache driver uses Game Bar's game detection to park the frequency CCD; without it games are not steered to the V-Cache CCD.</sys:String>
+    <sys:String x:Key="Audit_GameBar_Ok">Installed ({0}). AMD's V-Cache driver uses its game detection.</sys:String>
+    <sys:String x:Key="Audit_GameBar_Ok_Fix">If a game is not steered to the V-Cache CCD, press Win+G in the game and tick 'Remember this is a game'. Keep Game Bar updated (Microsoft Store).</sys:String>
+    <sys:String x:Key="Audit_GameMode_Fix">Settings &gt; Gaming &gt; Game Mode &gt; On (helps the V-Cache driver detect games).</sys:String>
+    <sys:String x:Key="Audit_Hags_Default">Driver default.</sys:String>
+    <sys:String x:Key="Audit_Hvci_Off">Memory Integrity off; {0}.</sys:String>
+    <sys:String x:Key="Audit_Hvci_On">Memory Integrity on; {0}.</sys:String>
+    <sys:String x:Key="Audit_Location_Fix">Move the X3DCorePinner folder to C:\Program Files\X3DCorePinner. Programs running without admin rights could otherwise replace files this elevated app loads. Start with Windows requires this.</sys:String>
+    <sys:String x:Key="Audit_Location_Ok">Only administrators can modify the app folder.</sys:String>
+    <sys:String x:Key="Audit_Mpo_Fix">Borderless games cannot use hardware Independent Flip without MPO. Delete the OverlayTestMode value and reboot.</sys:String>
+    <sys:String x:Key="Audit_Mpo_Off">Disabled (OverlayTestMode = 5).</sys:String>
+    <sys:String x:Key="Audit_N_Admin">Administrator rights</sys:String>
+    <sys:String x:Key="Audit_N_BgCapture">Game Bar background capture</sys:String>
+    <sys:String x:Key="Audit_N_Cpu">CPU topology</sys:String>
+    <sys:String x:Key="Audit_N_DriverVersion">AMD chipset / V-Cache driver version</sys:String>
+    <sys:String x:Key="Audit_N_GameBar">Xbox Game Bar</sys:String>
+    <sys:String x:Key="Audit_N_GameMode">Game Mode</sys:String>
+    <sys:String x:Key="Audit_N_Hags">Hardware-accelerated GPU scheduling</sys:String>
+    <sys:String x:Key="Audit_N_Location">App location</sys:String>
+    <sys:String x:Key="Audit_N_Mpo">Multiplane overlay (MPO)</sys:String>
+    <sys:String x:Key="Audit_N_Overlays">Overlay / capture apps</sys:String>
+    <sys:String x:Key="Audit_N_PowerPlan">Power plan</sys:String>
+    <sys:String x:Key="Audit_N_VCacheDefault">V-Cache driver default</sys:String>
+    <sys:String x:Key="Audit_N_VCacheSvc">AMD 3D V-Cache driver</sys:String>
+    <sys:String x:Key="Audit_N_Vbs">VBS / Memory Integrity</sys:String>
+    <sys:String x:Key="Audit_N_Windowed">Optimizations for windowed games</sys:String>
+    <sys:String x:Key="Audit_N_Windows">Windows version</sys:String>
+    <sys:String x:Key="Audit_Off">Off.</sys:String>
+    <sys:String x:Key="Audit_On">On.</sys:String>
+    <sys:String x:Key="Audit_Overlays_Composed">{0}. Your last frame capture ({1}, {2:yyyy-MM-dd HH:mm}) was composed by DWM ({3}).</sys:String>
+    <sys:String x:Key="Audit_Overlays_Composed_Fix">An overlay drawn on a borderless game can force DWM composition. Disable the in-game overlays you do not need, then capture again.</sys:String>
+    <sys:String x:Key="Audit_Overlays_Info_Last">{0}. Only a problem if a frame capture shows DWM composition - your last capture used {1}.</sys:String>
+    <sys:String x:Key="Audit_Overlays_Info_None">{0}. Only a problem if a frame capture shows DWM composition - run Frame analysis to check.</sys:String>
+    <sys:String x:Key="Audit_Overlays_None">None of the known overlays are running.</sys:String>
+    <sys:String x:Key="Audit_Overlays_Running">Running: {0}</sys:String>
+    <sys:String x:Key="Audit_PowerPlan_Fix">Switch to Balanced. High/Ultimate Performance stop AMD's driver from parking cores.</sys:String>
+    <sys:String x:Key="Audit_PowerPlan_Ok">Balanced - required for the V-Cache driver to park the frequency CCD.</sys:String>
+    <sys:String x:Key="Audit_VCacheDefault">DefaultType = {0} (community-documented: 0 = prefer frequency CCD for non-games, 1 = prefer cache CCD). Detected games are still steered to the cache CCD.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Missing">amd3dvcacheSvc is not installed.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Missing_Fix">Install the latest AMD chipset driver (full install) so games are steered to the V-Cache CCD.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Ok">amd3dvcacheSvc is running.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Stopped">amd3dvcacheSvc is installed but not running.</sys:String>
+    <sys:String x:Key="Audit_VCacheSvc_Stopped_Fix">Set the service to Automatic and start it, or reinstall the AMD chipset driver.</sys:String>
+    <sys:String x:Key="Audit_Vbs_Default">VBS: Windows default</sys:String>
+    <sys:String x:Key="Audit_Vbs_Fix">Security feature; it can cost a few percent in some games. Leave it on unless you have measured a difference (Windows Security &gt; Device security &gt; Core isolation).</sys:String>
+    <sys:String x:Key="Audit_Vbs_Off">VBS disabled</sys:String>
+    <sys:String x:Key="Audit_Vbs_On">VBS enabled</sys:String>
+    <sys:String x:Key="Audit_Windowed_Fix">Settings &gt; System &gt; Display &gt; Graphics &gt; Advanced graphics settings &gt; On.</sys:String>
+    <sys:String x:Key="Audit_Windows_Default">Windows default.</sys:String>
+    <sys:String x:Key="Ccd_Frequency">Frequency CCD</sys:String>
+    <sys:String x:Key="Ccd_N">CCD {0}</sys:String>
+    <sys:String x:Key="Ccd_VCache">V-Cache CCD</sys:String>
+    <sys:String x:Key="Import_Reject_Bg_Null">the Background apps list is missing (null)</sys:String>
+    <sys:String x:Key="Import_Reject_Empty">the file is empty</sys:String>
+    <sys:String x:Key="Import_Reject_Games_Null">the Games list is missing (null)</sys:String>
+    <sys:String x:Key="Import_Reject_Invalid">its contents are invalid ({0})</sys:String>
+    <sys:String x:Key="Import_Reject_Newer">it was written by a newer version (config version {0})</sys:String>
+    <sys:String x:Key="Import_Reject_No_Games">it contains no games</sys:String>
+    <sys:String x:Key="Import_Reject_NotJson">not a valid settings file ({0})</sys:String>
+    <sys:String x:Key="Topo_Summary_Dual">{0} - V-Cache CCD: CPUs {1} ({2} MB L3), Frequency CCD: CPUs {3} ({4} MB L3)</sys:String>
+    <sys:String x:Key="Topo_Summary_NotAmd">{0} - not an AMD Ryzen X3D CPU (no 3D V-Cache), pinning disabled.</sys:String>
+    <sys:String x:Key="Topo_Summary_Single">{0} - single-CCD X3D ({1} MB L3): every core already has V-Cache, pinning not needed.</sys:String>
+    <sys:String x:Key="Topo_Summary_Symmetric">{0} - V-Cache on all {1} CCDs ({2} MB L3 each): every core already has V-Cache, pinning not needed.</sys:String>
+    <sys:String x:Key="Topo_Summary_Unsupported">{0} - {1} L3 domain(s): not a dual-CCD X3D CPU, pinning disabled.</sys:String>
+    <sys:String x:Key="Word_Unknown">unknown</sys:String>
+    <sys:String x:Key="Word_Unknown_Cap">Unknown</sys:String>
+    <sys:String x:Key="Ab_Metric_01_Low">0.1% low</sys:String>
+    <sys:String x:Key="Ab_Metric_1_Low">1% low</sys:String>
+    <sys:String x:Key="Ab_Metric_Avg_Fps">Average FPS</sys:String>
+    <sys:String x:Key="Ab_Metric_Cpu_Busy">CPU busy</sys:String>
+    <sys:String x:Key="Ab_Metric_Frame_Time">Frame time</sys:String>
+    <sys:String x:Key="Ab_Metric_Gpu_Busy">GPU busy</sys:String>
+    <sys:String x:Key="Ab_Metric_Latency">Display latency</sys:String>
+    <sys:String x:Key="Ab_Problem_Not_Paused">protection could not be paused again</sys:String>
+    <sys:String x:Key="Ab_Problem_Not_Resumed">protection could not be turned back on</sys:String>
+    <sys:String x:Key="Ab_Problem_Still_Pausing">protection is still pausing (apps are being restored)</sys:String>
+    <sys:String x:Key="Ab_Restore_Warning">WARNING: could not put protection back the way it was ({0}) - check the Dashboard.</sys:String>
+    <sys:String x:Key="Ab_Resume_After_Pause">Protection turns back on as soon as the earlier pause finishes.</sys:String>
+    <sys:String x:Key="Ab_Verdict_Better">better</sys:String>
+    <sys:String x:Key="Ab_Verdict_Same">same</sys:String>
+    <sys:String x:Key="Ab_Verdict_Worse">worse</sys:String>
+    <sys:String xml:space="preserve" x:Key="About_Portable_Suffix">  |  portable mode</sys:String>
+    <sys:String xml:space="preserve" x:Key="About_Version_Line">Version {0}  |  by {1}  |  MIT License</sys:String>
+    <sys:String x:Key="Audit_Status_Fail">FAIL</sys:String>
+    <sys:String x:Key="Audit_Status_Info">INFO</sys:String>
+    <sys:String x:Key="Audit_Status_Ok">OK</sys:String>
+    <sys:String x:Key="Audit_Status_Warn">WARN</sys:String>
+    <sys:String x:Key="Ccd_Load">{0:0}% load</sys:String>
+    <sys:String xml:space="preserve" x:Key="Ccd_Load_Parked">{0:0}% load  |  {1:0}% parked</sys:String>
+    <sys:String xml:space="preserve" x:Key="Ccd_Row_Label">{0}  (CPUs {1}, {2} MB L3)</sys:String>
+    <sys:String xml:space="preserve" x:Key="Fa_History_Row">{0:yyyy-MM-dd HH:mm}  {1,-24} {2,-20} {3,7:0.0} avg  {4,7:0.0} 1%  {5,7:0.0} 0.1%</sys:String>
+    <sys:String x:Key="Fa_Label_A_Off">A: protection off</sys:String>
+    <sys:String x:Key="Fa_Label_B_On">B: protection on</sys:String>
+    <sys:String x:Key="Fa_Label_Capture">Capture</sys:String>
+    <sys:String x:Key="Fa_Label_Off">Protection off</sys:String>
+    <sys:String x:Key="Fa_Label_On">Protection on</sys:String>
+    <sys:String x:Key="History_Capture">{0} ({1:HH:mm}, {2:0} fps)</sys:String>
+    <sys:String x:Key="Msg_Restore_Left">{0} app(s) could not be restored yet (in use by the game or access denied); they are retried automatically.</sys:String>
+    <sys:String x:Key="Msg_Restore_Result">{0} app(s) restored to their original cores.</sys:String>
+    <sys:String x:Key="Msg_Restore_Swept">{0} other listed app(s) set back to all cores.</sys:String>
+    <sys:String x:Key="Notif_Update_Body">X3D Core Pinner {0} is available (you have {1}). Download: {2}</sys:String>
+    <sys:String x:Key="Prio_Default">Default</sys:String>
+    <sys:String x:Key="Scan_None_Detected">(none detected)</sys:String>
+    <sys:String xml:space="preserve" x:Key="Topo_Dual_Line">V-Cache CCD: CPUs {0} ({1} MB L3)  |  Frequency CCD: CPUs {2} ({3} MB L3)</sys:String>
+    <sys:String x:Key="Word_NA">n/a</sys:String>
+    <sys:String x:Key="Audit_Location_Exe_Writable">"{0}" can be modified without administrator rights.</sys:String>
+    <sys:String x:Key="Audit_Location_Folder_Writable">The folder "{0}" can be modified without administrator rights.</sys:String>
 </ResourceDictionary>

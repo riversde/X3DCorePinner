@@ -1,0 +1,88 @@
+<#
+.SYNOPSIS
+    Static and functional checks for the repository's PowerShell scripts (runs in CI, pwsh 7).
+
+.DESCRIPTION
+    1. Every *.ps1 in the repo parses without errors.
+    2. Publish-ToGitHub.ps1 (#31):
+       - no '--push' anywhere (gh repo create must not push before the target is checked);
+       - every 'git push' is immediately preceded by Assert-PushTarget;
+       - Assert-PushTarget accepts github.com/<owner>/<repo> push URLs and rejects any other,
+         and the rejection message never contains a credential embedded in the URL.
+    The publish script itself is never run: its functions are extracted from the parsed AST and
+    exercised against a throw-away local git repository with fake remotes (nothing is pushed).
+    Exit code 0 = all checks passed, 1 = at least one failed.
+#>
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$failed = 0
+function Check {
+    param([bool]$Ok, [string]$Name)
+    if ($Ok) { Write-Host "PASS  $Name" } else { Write-Host "FAIL  $Name" -ForegroundColor Red; $script:failed++ }
+}
+
+# ------------------------------------------------------------------ 1. parse every script
+$scripts = Get-ChildItem -Path $root -Filter *.ps1 -Recurse -File |
+    Where-Object { $_.FullName -notmatch '[\\/](bin|obj|dist)[\\/]' }
+foreach ($s in $scripts) {
+    $tokens = $null; $errors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile($s.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+    Check ($errors.Count -eq 0) "parses: $($s.Name)$(if ($errors.Count) { ' - ' + $errors[0].Message })"
+}
+
+# ------------------------------------------------------------------ 2. Publish-ToGitHub.ps1
+$pubPath = Join-Path $root 'Publish-ToGitHub.ps1'
+$pubText = Get-Content -Raw -Path $pubPath
+Check (-not ($pubText -match "'--push'")) '#31: no --push in Publish-ToGitHub.ps1 (gh repo create does not push)'
+
+$lines = Get-Content -Path $pubPath
+$pushLines = @(for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match "Invoke-Native git @\('push'") { $i } })
+Check ($pushLines.Count -ge 2) "#31: found the branch and tag pushes ($($pushLines.Count))"
+foreach ($i in $pushLines) {
+    $j = $i - 1
+    while ($j -ge 0 -and $lines[$j].Trim() -eq '') { $j-- }
+    Check ($j -ge 0 -and $lines[$j].Trim() -like 'Assert-PushTarget *') "#31: push on line $($i + 1) is guarded by Assert-PushTarget"
+}
+
+# Load only the two functions from the AST (the script body is not executed).
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($pubPath, [ref]$null, [ref]$null)
+foreach ($fn in @('Format-RedactedUrl', 'Assert-PushTarget')) {
+    $def = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $true)
+    Check ($null -ne $def) "function $fn exists"
+    if ($def) { . ([scriptblock]::Create($def.Extent.Text)) }
+}
+
+$secret = 'ghp_FAKE0TOKEN0FOR0TEST'
+Check ((Format-RedactedUrl "https://user:$secret@github.com/o/r.git") -eq 'https://***@github.com/o/r.git') 'Format-RedactedUrl removes user:token'
+Check ((Format-RedactedUrl 'https://github.com/o/r.git') -eq 'https://github.com/o/r.git') 'Format-RedactedUrl leaves a plain URL alone'
+Check ((Format-RedactedUrl 'git@github.com:o/r.git') -eq 'git@github.com:o/r.git') 'Format-RedactedUrl leaves an scp-style ssh URL alone'
+
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("x3d-scriptcheck-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+Push-Location $tmp
+try {
+    & git init -q -b main 2>$null | Out-Null
+    function Test-Target {
+        param([string]$Url, [string]$PushUrl)
+        & git remote remove origin 2>$null | Out-Null
+        & git remote add origin $Url | Out-Null
+        if ($PushUrl) { & git remote set-url --push origin $PushUrl | Out-Null }
+        try { Assert-PushTarget -Owner 'riversde' -Repo 'X3DCorePinner'; return 'ok' }
+        catch { return $_.Exception.Message }
+    }
+    Check ((Test-Target 'https://github.com/riversde/X3DCorePinner.git') -eq 'ok') 'Assert-PushTarget accepts https github.com/<owner>/<repo>.git'
+    Check ((Test-Target 'git@github.com:riversde/X3DCorePinner.git') -eq 'ok') 'Assert-PushTarget accepts ssh git@github.com:<owner>/<repo>.git'
+    $r = Test-Target 'https://github.com/riversde/X3DCorePinner.git' "https://user:$secret@evil.example/riversde/X3DCorePinner.git"
+    Check ($r -ne 'ok') 'Assert-PushTarget rejects a pushurl to another host'
+    Check (-not $r.Contains($secret) -and $r.Contains('***@evil.example')) "#31: rejection message redacts the credential: $r"
+    Check ((Test-Target 'https://github.com/someoneelse/X3DCorePinner.git') -ne 'ok') 'Assert-PushTarget rejects another owner'
+    Check ((Test-Target 'https://github.com/riversde/X3DCorePinner-fork.git') -ne 'ok') 'Assert-PushTarget rejects a different repo name'
+}
+finally {
+    Pop-Location
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+
+if ($failed -gt 0) { Write-Host "SCRIPT CHECKS FAILED ($failed)" -ForegroundColor Red; exit 1 }
+Write-Host 'SCRIPT CHECKS PASSED' -ForegroundColor Green
+exit 0

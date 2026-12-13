@@ -257,15 +257,9 @@
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="{DynamicResource Game}" Binding="{Binding Exe}" Width="1.5*" IsReadOnly="True" />
                                     <DataGridCheckBoxColumn Header="{DynamicResource Protect}" Binding="{Binding Protect}" Width="*" />
-                                    <DataGridComboBoxColumn Header="{DynamicResource Lower_priority}" SelectedValueBinding="{Binding LowerPriorityText}" Width="*">
-                                        <DataGridComboBoxColumn.ItemsSource>
-                                            <x:Array Type="sys:String" xmlns:sys="clr-namespace:System;assembly=System.Runtime">
-                                                <sys:String>Default</sys:String>
-                                                <sys:String>On</sys:String>
-                                                <sys:String>Off</sys:String>
-                                            </x:Array>
-                                        </DataGridComboBoxColumn.ItemsSource>
-                                    </DataGridComboBoxColumn>
+                                    <!-- Stored values stay Default/On/Off; the shown text is translated (#30). ItemsSource is set in code. -->
+                                    <DataGridComboBoxColumn x:Name="ColLowerPriority" Header="{DynamicResource Lower_priority}" SelectedValueBinding="{Binding LowerPriorityText}"
+                                                            SelectedValuePath="Value" DisplayMemberPath="Text" Width="*" />
                                     <DataGridTextColumn Header="{DynamicResource Add_apps}" Binding="{Binding AddAppsText}" Width="1.5*" />
                                     <DataGridTextColumn Header="{DynamicResource Remove_apps}" Binding="{Binding RemoveAppsText}" Width="1.5*" />
                                 </DataGrid.Columns>

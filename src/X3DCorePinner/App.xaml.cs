@@ -285,6 +285,15 @@ namespace X3DCorePinner
                         Log.Warn($"Spanish UI strings could not be loaded, using English: {ex.Message}");
                     }
                 }
+
+                // #30: the core library (audit rows, CPU description, import reasons) translates
+                // through CoreText. Give it a frozen copy of the merged strings: a plain dictionary
+                // is safe to read from any thread, unlike the WPF resource lookup.
+                var strings = new System.Collections.Generic.Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var dict in Resources.MergedDictionaries)
+                    foreach (var key in dict.Keys)
+                        if (key is string k && dict[k] is string v) strings[k] = v;   // later dictionary wins
+                CoreText.Lookup = k => strings.TryGetValue(k, out var v) ? v : null;
             }
             catch (Exception ex)
             {
@@ -303,7 +312,7 @@ namespace X3DCorePinner
                 {
                     Log.Ok(info.Message);
                     if (Config.Notifications)
-                        Tray.Notify(Ui.L("Notif_Update_Available"), info.Message);
+                        Tray.Notify(Ui.L("Notif_Update_Available"), Ui.L("Notif_Update_Body", info.LatestVersion, AppInfo.Version, info.ReleaseUrl));
                 }
                 else
                 {

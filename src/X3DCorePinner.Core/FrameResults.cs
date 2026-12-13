@@ -103,10 +103,12 @@ public static class FrameResults
     public static string? PresentModeChange(FrameResult a, FrameResult b) =>
         string.Equals(a.MainPresentMode, b.MainPresentMode, StringComparison.OrdinalIgnoreCase)
             ? null
-            : $"Present mode changed between captures: A = {Describe(a)}, B = {Describe(b)}. That alone changes FPS and latency, so treat this comparison with care.";
+            : CoreText.T("Ab_PresentMode_Changed",
+                "Present mode changed between captures: A = {0}, B = {1}. That alone changes FPS and latency, so treat this comparison with care.",
+                Describe(a), Describe(b));
 
     private static string Describe(FrameResult r) =>
-        string.IsNullOrEmpty(r.MainPresentMode) ? "unknown" : $"{r.MainPresentMode} ({r.MainPresentModePct}%)";
+        string.IsNullOrEmpty(r.MainPresentMode) ? CoreText.T("Word_Unknown", "unknown") : $"{r.MainPresentMode} ({r.MainPresentModePct}%)";
 
     public static FrameDelta Row(string metric, string unit, double? a, double? b, bool higherIsBetter)
     {

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (1.4.0)
+Spanish UI completed, Intel CPU label fix, safer publish script.
+
+- **Spanish UI completed (#30).** The remaining English on screen is now translated: the System audit rows (names, details and fixes), the CPU description, CCD labels and load figures, the A/B table (metric names and better / worse / same), the A/B warnings when protection could not be put back, the settings-import rejection reasons, the priority choices in the profile grid, Emergency restore results, the update notification and the About line. Stored values (profile priority Default / On / Off, capture labels in saved results) are unchanged, so settings and captures from earlier versions keep working in both languages. The log stays English. Self-tests check that every core and UI text key exists in English (with the same English as the code) and in Spanish, with the same placeholders.
+- **Fixed: Intel CPUs with a large L3 cache were described as "single-CCD X3D" (#32).** Only AMD CPUs have 3D V-Cache, so the V-Cache / X3D rules now apply only when the CPU vendor is AMD (or cannot be read, so a failed read never turns pinning off on a real X3D). Other CPUs show "not an AMD Ryzen X3D CPU". Nothing was ever pinned on those CPUs; only the description was wrong.
+- **Fixed: `Publish-ToGitHub.ps1` could push before checking the destination when it created a new repository (#31).** The repository is now created without pushing, and the first push goes through the same push-target check as every other push. A rejected push URL is shown with any embedded user name or token replaced by `***`. A new CI step parses every PowerShell script and tests the push-target check against fake remotes.
+
 ## 1.3.0 - 2026-12-12
 Event-driven pinning, session history, per-game profiles and a Spanish UI.
 
