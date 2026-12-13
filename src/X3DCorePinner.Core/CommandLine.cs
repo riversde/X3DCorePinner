@@ -26,19 +26,6 @@ public static class CommandLine
     public static readonly string[] Commands =
         { "--shutdown", "--enable-startup", "--disable-startup", "--restore-all", "--cleanup" };
 
-    /// <summary>
-    /// UI restart handoff: <c>--wait-for-pid=&lt;pid&gt;</c> makes a new instance wait until the old one
-    /// (that started it, e.g. after a language change) has exited and released the single-instance
-    /// lock. Returns the PID, or null when absent or not a positive number.
-    /// </summary>
-    public static int? WaitForPid(IEnumerable<string> args)
-    {
-        const string prefix = "--wait-for-pid=";
-        string? a = args.Select(x => x.Trim()).FirstOrDefault(x => x.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-        return a != null && int.TryParse(a.Substring(prefix.Length), System.Globalization.NumberStyles.None,
-                                         System.Globalization.CultureInfo.InvariantCulture, out int pid) && pid > 0 ? pid : null;
-    }
-
     /// <summary>The headless command in <paramref name="args"/>, or null for a normal (UI) start.</summary>
     public static string? FindCommand(IEnumerable<string> args) =>
         args.Select(a => a.Trim().ToLowerInvariant()).FirstOrDefault(a => Commands.Contains(a));

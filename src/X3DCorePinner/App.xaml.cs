@@ -79,22 +79,6 @@ namespace X3DCorePinner
                 return;
             }
 
-            // ---- restart handoff (language change): wait for the old instance to finish exiting
-            // (it restores its apps first) so this one gets the single-instance lock.
-            if (CommandLine.WaitForPid(e.Args) is int oldPid)
-            {
-                try
-                {
-                    using var old = System.Diagnostics.Process.GetProcessById(oldPid);
-                    using var self = System.Diagnostics.Process.GetCurrentProcess();
-                    // Only wait for our own exe (a reused PID belonging to something else is ignored).
-                    if (string.Equals(old.ProcessName, self.ProcessName, StringComparison.OrdinalIgnoreCase))
-                        old.WaitForExit(30000);
-                }
-                catch (ArgumentException) { /* already gone */ }
-                catch (Exception) { /* cannot inspect it: fall through to the normal single-instance check */ }
-            }
-
             // ---- single instance: a second launch just brings the first window up
             _mutex = new Mutex(true, MutexName, out bool createdNew);
             if (!createdNew)
@@ -621,35 +605,6 @@ namespace X3DCorePinner
             MessageBox.Show(Ui.L("Msg_Unexpected_Error", e.Exception.Message),
                 AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
             e.Handled = true;
-        }
-
-        /// <summary>
-        /// Start a new instance that waits for this one to exit, then exit (restoring all apps).
-        /// Used to apply a language change. Returns false (and keeps running) if the new
-        /// instance could not be started.
-        /// </summary>
-        public bool RestartApp(out string error)
-        {
-            error = "";
-            try
-            {
-                var psi = new System.Diagnostics.ProcessStartInfo(AppInfo.ExePath, $"--wait-for-pid={Environment.ProcessId}")
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = AppInfo.ExeDir
-                };
-                using var p = System.Diagnostics.Process.Start(psi);
-                if (p == null) { error = "Process.Start returned no process"; return false; }
-            }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-                Log.Warn($"Restart failed: {ex.Message}");
-                return false;
-            }
-            Log.Info("Restarting to apply the UI language.");
-            ExitApp();
-            return true;
         }
 
         public void ExitApp()

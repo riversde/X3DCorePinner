@@ -354,7 +354,6 @@
     <sys:String x:Key="Lang_Auto">Automático (idioma de Windows)</sys:String>
     <sys:String x:Key="Lang_English">English</sys:String>
     <sys:String x:Key="Lang_Spanish">Español</sys:String>
-    <sys:String x:Key="Msg_Language_Next_Start">El nuevo idioma se usa la próxima vez que se inicie X3D Core Pinner.</sys:String>
-    <sys:String x:Key="Msg_Language_Restart_Now">¿Reiniciar X3D Core Pinner ahora? La protección se pausa unos segundos: tus apps se restauran y se vuelven a mover cuando vuelva.</sys:String>
-    <sys:String x:Key="Msg_Restart_Failed">No se pudo reiniciar X3D Core Pinner ({0}). Sigue funcionando; el nuevo idioma se usa la próxima vez que se inicie.</sys:String>
+    <sys:String x:Key="Msg_Language_Next_Start">El nuevo idioma se aplicará la próxima vez que inicies X3D Core Pinner.</sys:String>
+    <sys:String x:Key="Msg_Language_Save_Failed">No se pudo guardar el idioma (ver el registro). Se mantiene la configuración anterior.</sys:String>
 </ResourceDictionary>

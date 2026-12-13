@@ -48,12 +48,17 @@ namespace X3DCorePinner
             // CPU / CCD rows
             foreach (var c in _app.Topology.Ccds) _ccdRows.Add(new CcdRow(c, FindBrush(c.IsVCache ? "AccentBrush" : "FreqBrush")));
             CcdList.ItemsSource = _ccdRows;
-            CmbLanguage.ItemsSource = new[]
+            _loadingSettings = true;   // populating the list must never count as a user choice
+            try
             {
-                new ValueChoice("auto", Ui.L("Lang_Auto")),
-                new ValueChoice("en", Ui.L("Lang_English")),
-                new ValueChoice("es", Ui.L("Lang_Spanish"))
-            };
+                CmbLanguage.ItemsSource = new[]
+                {
+                    new ValueChoice("auto", Ui.L("Lang_Auto")),
+                    new ValueChoice("en", Ui.L("Lang_English")),
+                    new ValueChoice("es", Ui.L("Lang_Spanish"))
+                };
+            }
+            finally { _loadingSettings = false; }
             ColLowerPriority.ItemsSource = new[]
             {
                 new ValueChoice("Default", Ui.L("Prio_Default")),
@@ -314,28 +319,34 @@ namespace X3DCorePinner
             _app.SaveConfig();
         }
 
-        /// <summary>UI language (auto / en / es): saved now, applied on the next start; offers a restart.</summary>
+        /// <summary>
+        /// UI language (auto / en / es). Saved transactionally and applied at the next normal start.
+        /// There is deliberately no automatic restart: a fresh instance cannot take over a running
+        /// game session safely, and relaunching an elevated exe needs a trusted-location gate
+        /// (v1.4 review round 2, R2-B1..B3).
+        /// </summary>
         private void CmbLanguage_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_loadingSettings || CmbLanguage.SelectedValue is not string lang) return;
             string current = (_app.Config.UiLanguage ?? "auto").Trim().ToLowerInvariant();
             if (current is not ("en" or "es")) current = "auto";
             if (lang == current) return;
-            _app.Config.UiLanguage = lang;
-            _app.SaveConfig();
-            Log.Info($"UI language set to {lang} (applies at the next start).");
 
-            // A Frame analysis A/B run controls protection: never restart under it.
-            if (_app.ExclusiveOperation != null)
+            // Save a copy first; publish it only when it is on disk (R2-F1).
+            var updated = _app.Config.Clone();
+            updated.UiLanguage = lang;
+            if (!updated.TrySave())
             {
-                MessageBox.Show(this, Ui.L("Msg_Language_Next_Start"), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+                Log.Warn($"UI language {lang} could not be saved; keeping {current}.");
+                _loadingSettings = true;
+                try { CmbLanguage.SelectedValue = current; }
+                finally { _loadingSettings = false; }
+                MessageBox.Show(this, Ui.L("Msg_Language_Save_Failed"), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            var r = MessageBox.Show(this, Ui.L("Msg_Language_Next_Start") + "\n\n" + Ui.L("Msg_Language_Restart_Now"),
-                                    AppInfo.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (r != MessageBoxResult.Yes) return;
-            if (!_app.RestartApp(out string error))
-                MessageBox.Show(this, Ui.L("Msg_Restart_Failed", error), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+            _app.PublishConfig(updated);
+            Log.Info($"UI language set to {lang} (applies at the next start).");
+            MessageBox.Show(this, Ui.L("Msg_Language_Next_Start"), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         private void ChkStartup_Click(object sender, RoutedEventArgs e)

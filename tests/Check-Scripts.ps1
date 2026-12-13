@@ -73,19 +73,23 @@ foreach ($leaky in @("https://$secret@github.com/o/r.git", "https://u:$secret@gi
 # The caller's GIT_* settings are saved here and put back exactly in the outer finally, so running
 # this script with & in a developer's shell leaves that shell's git environment unchanged.
 $savedGitEnv = @{}
-foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -like 'GIT_*' })) {
-    $savedGitEnv[$v.Name] = $v.Value
-    Remove-Item -Path ("Env:" + $v.Name)
-}
-$env:GIT_CONFIG_NOSYSTEM = '1'
-$emptyConfig = [IO.Path]::GetTempFileName()
-$env:GIT_CONFIG_GLOBAL = $emptyConfig
-$env:GIT_CEILING_DIRECTORIES = [IO.Path]::GetTempPath()
-
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("x3d-scriptcheck-" + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $tmp | Out-Null
-Push-Location $tmp
+foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -like 'GIT_*' })) { $savedGitEnv[$v.Name] = $v.Value }
+$emptyConfig = $null
+$tmp = $null
+$pushed = $false
+# Everything that changes the environment or creates files happens inside try, so the finally
+# restores the caller's state on every path - including an early setup error (review v1.4 R2-F3).
 try {
+    foreach ($k in @($savedGitEnv.Keys)) { Remove-Item -Path ("Env:" + $k) }
+    $env:GIT_CONFIG_NOSYSTEM = '1'
+    $emptyConfig = [IO.Path]::GetTempFileName()
+    $env:GIT_CONFIG_GLOBAL = $emptyConfig
+    $env:GIT_CEILING_DIRECTORIES = [IO.Path]::GetTempPath()
+
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("x3d-scriptcheck-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    Push-Location $tmp
+    $pushed = $true
     & git init -q -b main 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "git init failed in $tmp ($LASTEXITCODE)" }
     $resolved = (& git rev-parse --absolute-git-dir 2>$null)
@@ -116,9 +120,9 @@ try {
     Check ((Test-Target 'https://github.com/riversde/X3DCorePinner-fork.git') -ne 'ok') 'Assert-PushTarget rejects a different repo name'
 }
 finally {
-    Pop-Location
-    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
-    Remove-Item -Force $emptyConfig -ErrorAction SilentlyContinue
+    if ($pushed) { Pop-Location }
+    if ($tmp) { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
+    if ($emptyConfig) { Remove-Item -Force $emptyConfig -ErrorAction SilentlyContinue }
     # Restore the caller's git environment exactly (review v1.4 verify follow-up).
     foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -like 'GIT_*' })) { Remove-Item -Path ("Env:" + $v.Name) }
     foreach ($k in $savedGitEnv.Keys) { Set-Item -Path ("Env:" + $k) -Value $savedGitEnv[$k] }
