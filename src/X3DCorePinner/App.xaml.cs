@@ -555,6 +555,21 @@ namespace X3DCorePinner
                     probe.Start();
                     if (!probe.IsAvailable) throw new InvalidOperationException("WMI process-start subscription could not be started: " + probe.LastError);
                     Log.Info("SMOKE: event-driven pinning source started.");
+
+                    // ... and an event must actually arrive for a process we start ourselves.
+                    var seen = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    int target = 0;
+                    probe.ProcessStarted += (pid, name) => { if (pid == Volatile.Read(ref target)) seen.TrySetResult(name); };
+                    string cmd = System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                    using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cmd, "/c ping -n 3 127.0.0.1 >nul")
+                    {
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    })!;
+                    Volatile.Write(ref target, child.Id);
+                    var done = await Task.WhenAny(seen.Task, Task.Delay(TimeSpan.FromSeconds(15)));
+                    if (done != seen.Task) throw new InvalidOperationException($"no process-start event arrived for PID {child.Id} within 15 s");
+                    Log.Info($"SMOKE: process-start event received for PID {child.Id} ({seen.Task.Result}).");
                 }
             }
             catch (Exception ex)
