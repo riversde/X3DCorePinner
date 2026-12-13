@@ -163,6 +163,12 @@
                                               ToolTip="{DynamicResource Off_by_default_When_on_X3D_Core_Pinner_asks_the}" />
                                     <CheckBox x:Name="ChkHotkey" Style="{StaticResource Switch}" Content="{DynamicResource Ctrl_Alt_P_pauses_resumes_protection}" Click="Settings_Click" />
                                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                        <TextBlock Text="{DynamicResource Lbl_Language}" VerticalAlignment="Center" />
+                                        <!-- Stored values auto / en / es; items set in code. -->
+                                        <ComboBox x:Name="CmbLanguage" Width="230" Margin="8,0" SelectedValuePath="Value" DisplayMemberPath="Text"
+                                                  SelectionChanged="CmbLanguage_SelectionChanged" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                         <TextBlock Text="{DynamicResource Check_for_new_processes_every}" VerticalAlignment="Center" />
                                         <TextBox x:Name="TxtInterval" Width="48" Margin="8,0" TextAlignment="Center" LostFocus="TxtInterval_LostFocus" />
                                         <TextBlock Text="{DynamicResource seconds}" VerticalAlignment="Center" />

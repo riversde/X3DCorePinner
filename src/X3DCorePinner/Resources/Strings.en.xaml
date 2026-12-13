@@ -353,4 +353,12 @@ While it runs, your background apps move to the frequency CCD.</sys:String>
     <sys:String x:Key="Word_NA">n/a</sys:String>
     <sys:String x:Key="Audit_Location_Exe_Writable">"{0}" can be modified without administrator rights.</sys:String>
     <sys:String x:Key="Audit_Location_Folder_Writable">The folder "{0}" can be modified without administrator rights.</sys:String>
+    <!-- v1.4: language selector -->
+    <sys:String x:Key="Lbl_Language">Language / Idioma</sys:String>
+    <sys:String x:Key="Lang_Auto">Automatic (Windows language)</sys:String>
+    <sys:String x:Key="Lang_English">English</sys:String>
+    <sys:String x:Key="Lang_Spanish">Español</sys:String>
+    <sys:String x:Key="Msg_Language_Next_Start">The new language is used the next time X3D Core Pinner starts.</sys:String>
+    <sys:String x:Key="Msg_Language_Restart_Now">Restart X3D Core Pinner now? Protection pauses for a few seconds: your apps are restored, then moved again when it is back.</sys:String>
+    <sys:String x:Key="Msg_Restart_Failed">X3D Core Pinner could not be restarted ({0}). It keeps running; the new language is used the next time it starts.</sys:String>
 </ResourceDictionary>

@@ -214,6 +214,15 @@ Check(reused.Mask == 0xF0 && src[11].Mask == ALL, "crash recovery restored origi
 Check(src[50].Mask == 0x000000FF, "crash recovery leaves processes changed since then alone");
 Check(recovered == 2 && !journal.Exists, $"recovery count {recovered}, journal consumed");
 
+// v1.4 language selector: restart handoff argument (--wait-for-pid=N).
+Check(CommandLine.WaitForPid(new[] { "--wait-for-pid=1234" }) == 1234 && CommandLine.WaitForPid(new[] { "--tray", " --WAIT-FOR-PID=77 " }) == 77,
+      "restart handoff: --wait-for-pid=N parsed (case-insensitive, trimmed)");
+Check(CommandLine.WaitForPid(Array.Empty<string>()) == null && CommandLine.WaitForPid(new[] { "--wait-for-pid=" }) == null
+      && CommandLine.WaitForPid(new[] { "--wait-for-pid=-5" }) == null && CommandLine.WaitForPid(new[] { "--wait-for-pid=0" }) == null
+      && CommandLine.WaitForPid(new[] { "--wait-for-pid=12x" }) == null && CommandLine.WaitForPid(new[] { "--wait-for-pid=99999999999" }) == null,
+      "restart handoff: missing, empty, negative, zero, non-numeric or overflowing PID is ignored");
+Check(CommandLine.FindCommand(new[] { "--wait-for-pid=1234" }) == null, "restart handoff is a UI start, not a headless command");
+
 // Review v1.4 B1: CPU identity matrix. Every AMD case (including odd or missing registry data)
 // must still pin and restore normally and never open the game's child; positively identified
 // other makers are not X3D (the startup gate keeps the engine off, so nothing is opened).

@@ -48,6 +48,12 @@ namespace X3DCorePinner
             // CPU / CCD rows
             foreach (var c in _app.Topology.Ccds) _ccdRows.Add(new CcdRow(c, FindBrush(c.IsVCache ? "AccentBrush" : "FreqBrush")));
             CcdList.ItemsSource = _ccdRows;
+            CmbLanguage.ItemsSource = new[]
+            {
+                new ValueChoice("auto", Ui.L("Lang_Auto")),
+                new ValueChoice("en", Ui.L("Lang_English")),
+                new ValueChoice("es", Ui.L("Lang_Spanish"))
+            };
             ColLowerPriority.ItemsSource = new[]
             {
                 new ValueChoice("Default", Ui.L("Prio_Default")),
@@ -275,6 +281,12 @@ namespace X3DCorePinner
                 ChkCloseToTray.IsChecked = _app.Config.CloseToTray;
                 ChkUpdates.IsChecked = _app.Config.CheckForUpdates;
                 ChkHotkey.IsChecked = _app.Config.GlobalHotkey;
+                CmbLanguage.SelectedValue = (_app.Config.UiLanguage ?? "auto").Trim().ToLowerInvariant() switch
+                {
+                    "en" => "en",
+                    "es" => "es",
+                    _ => "auto"
+                };
                 TxtInterval.Text = _app.Config.IntervalSeconds.ToString();
                 bool installed = false;
                 try { installed = StartupTask.IsInstalled(); } catch { }
@@ -300,6 +312,30 @@ namespace X3DCorePinner
                 _app.ApplyHotkey(hotkey);
             }
             _app.SaveConfig();
+        }
+
+        /// <summary>UI language (auto / en / es): saved now, applied on the next start; offers a restart.</summary>
+        private void CmbLanguage_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loadingSettings || CmbLanguage.SelectedValue is not string lang) return;
+            string current = (_app.Config.UiLanguage ?? "auto").Trim().ToLowerInvariant();
+            if (current is not ("en" or "es")) current = "auto";
+            if (lang == current) return;
+            _app.Config.UiLanguage = lang;
+            _app.SaveConfig();
+            Log.Info($"UI language set to {lang} (applies at the next start).");
+
+            // A Frame analysis A/B run controls protection: never restart under it.
+            if (_app.ExclusiveOperation != null)
+            {
+                MessageBox.Show(this, Ui.L("Msg_Language_Next_Start"), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var r = MessageBox.Show(this, Ui.L("Msg_Language_Next_Start") + "\n\n" + Ui.L("Msg_Language_Restart_Now"),
+                                    AppInfo.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (r != MessageBoxResult.Yes) return;
+            if (!_app.RestartApp(out string error))
+                MessageBox.Show(this, Ui.L("Msg_Restart_Failed", error), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         private void ChkStartup_Click(object sender, RoutedEventArgs e)
@@ -927,6 +963,13 @@ namespace X3DCorePinner
             }
             Nav.SelectedIndex = 0;
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+
+            // Language selector: three choices, showing the saved setting (auto in a fresh CI profile).
+            string saved = (_app.Config.UiLanguage ?? "auto").Trim().ToLowerInvariant();
+            string expected = saved is "en" or "es" ? saved : "auto";
+            if (CmbLanguage.Items.Count != 3 || CmbLanguage.SelectedValue as string != expected)
+                throw new InvalidOperationException($"language selector: {CmbLanguage.Items.Count} items, selected '{CmbLanguage.SelectedValue}', expected '{expected}'");
+            Log.Info($"SMOKE: language selector shows '{expected}' ({string.Join(" / ", CmbLanguage.Items.Cast<ValueChoice>().Select(c => c.Text))}).");
         }
 
         // =================================================================== v1.3 features
