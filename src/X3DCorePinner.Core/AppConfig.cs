@@ -43,6 +43,25 @@ public sealed class AppConfig
     public bool CloseToTray { get; set; } = true;
     public int LogRetentionDays { get; set; } = 14;
 
+    /// <summary>#36: allowed ranges (also used by the Settings panel).</summary>
+    public const int LogRetentionMin = 1, LogRetentionMax = 365;
+    public const int SessionRetentionMin = 0, SessionRetentionMax = 365;
+
+    /// <summary>
+    /// #36: parse a "days" box. Only plain ASCII digits (no sign, spaces inside, separators or
+    /// culture digits); the value is clamped to [min, max]. Returns false for anything else so
+    /// the caller keeps the saved value - a typo must never become a short retention.
+    /// </summary>
+    public static bool TryParseDays(string? text, int min, int max, out int days)
+    {
+        days = 0;
+        string t = (text ?? "").Trim();
+        if (t.Length == 0 || t.Length > 6) return false;
+        foreach (char c in t) if (c < '0' || c > '9') return false;
+        days = Math.Clamp(int.Parse(t, System.Globalization.CultureInfo.InvariantCulture), min, max);
+        return true;
+    }
+
     /// <summary>#9: keep game-session history for this many days (0 = keep everything).</summary>
     public int SessionRetentionDays { get; set; } = 30;
 
@@ -205,8 +224,8 @@ public sealed class AppConfig
             .Where(a => !Games.Contains(a, StringComparer.OrdinalIgnoreCase))
             .ToList();
         IntervalSeconds = Math.Clamp(IntervalSeconds, 2, 60);
-        LogRetentionDays = Math.Clamp(LogRetentionDays, 1, 365);
-        SessionRetentionDays = Math.Clamp(SessionRetentionDays, 0, 365);
+        LogRetentionDays = Math.Clamp(LogRetentionDays, LogRetentionMin, LogRetentionMax);
+        SessionRetentionDays = Math.Clamp(SessionRetentionDays, SessionRetentionMin, SessionRetentionMax);
 
         // #10: normalize profiles - exe names normalized, de-duplicated, lists normalized.
         Profiles = (Profiles ?? new List<GameProfile>())

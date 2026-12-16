@@ -356,4 +356,27 @@
     <sys:String x:Key="Lang_Spanish">Español</sys:String>
     <sys:String x:Key="Msg_Language_Next_Start">El nuevo idioma se aplicará la próxima vez que inicies X3D Core Pinner.</sys:String>
     <sys:String x:Key="Msg_Language_Save_Failed">No se pudo guardar el idioma (ver el registro). Se mantiene la configuración anterior.</sys:String>
+    <!-- v1.5: #34 frame-analysis texts, #36 retention -->
+    <sys:String x:Key="Lbl_Keep_Logs">Conservar los registros</sys:String>
+    <sys:String x:Key="Lbl_Days_Logs_Range">días (1-365)</sys:String>
+    <sys:String x:Key="Lbl_Keep_History">Conservar el historial de sesiones de juego</sys:String>
+    <sys:String x:Key="Lbl_Days_History_Range">días (0 = conservar todo, hasta 365)</sys:String>
+    <sys:String x:Key="Lbl_Retention_Hint">Los registros más antiguos se borran en el próximo inicio; las sesiones más antiguas, al registrarse la próxima sesión de juego. Los informes de análisis de fotogramas se conservan hasta que los borres (Análisis de fotogramas &gt; Abrir carpeta de informes). Ver PRIVACY.md.</sys:String>
+    <sys:String x:Key="Msg_Settings_Save_Failed">No se pudo guardar el ajuste (ver el registro). Se mantiene el valor anterior.</sys:String>
+    <sys:String x:Key="Fa_Lows_Definition">1% / 0,1% bajo = FPS en el percentil 99 / 99,9 del tiempo de fotograma.</sys:String>
+    <sys:String x:Key="Fa_Bottleneck_Gpu">Limitado por la GPU: la GPU está ocupada el {0}% de cada fotograma. Los ajustes gráficos, la resolución o el escalado determinan los FPS.</sys:String>
+    <sys:String x:Key="Fa_Bottleneck_Cpu">Limitado por la CPU o el motor: la GPU solo está ocupada el {0}% de cada fotograma. Los ajustes del lado de la CPU determinan los FPS.</sys:String>
+    <sys:String x:Key="Fa_Bottleneck_Balanced">Equilibrado: la GPU está ocupada el {0}% de cada fotograma.</sys:String>
+    <sys:String x:Key="Fa_Bottleneck_Unknown">Desconocido (sin datos de ocupación de la GPU)</sys:String>
+    <sys:String x:Key="Fa_Verdict_Flip">Bien: los fotogramas van directo a la pantalla (Independent Flip).</sys:String>
+    <sys:String x:Key="Fa_Verdict_Composed">Compuesto por DWM: una superposición, un ajuste HDR/MPO o el estado de la ventana obliga a la composición del escritorio (añade latencia y cuesta FPS).</sys:String>
+    <sys:String x:Key="Fa_Verdict_Unknown">Desconocido</sys:String>
+    <sys:String x:Key="Pm_Looking_Up">Buscando la versión más reciente de PresentMon en GitHub...</sys:String>
+    <sys:String x:Key="Pm_Downloading">Descargando {0}...</sys:String>
+    <sys:String x:Key="Pm_Capturing">Capturando {0} durante {1} s: vuelve al juego y juega...</sys:String>
+    <sys:String x:Key="Pm_Err_No_Build">No se encontró una versión de consola (x64) de PresentMon en las versiones recientes de GitHub.</sys:String>
+    <sys:String x:Key="Pm_Err_No_Data">PresentMon no produjo datos. ¿El juego está abierto y mostrando imagen? Ver el registro para más detalles.</sys:String>
+    <sys:String x:Key="Pm_Err_Empty_Csv">El CSV de PresentMon está vacío.</sys:String>
+    <sys:String x:Key="Pm_Err_No_Frame_Column">El CSV de PresentMon no tiene una columna de tiempo de fotograma.</sys:String>
+    <sys:String x:Key="Pm_Err_No_Frames">No se capturó ningún fotograma.</sys:String>
 </ResourceDictionary>

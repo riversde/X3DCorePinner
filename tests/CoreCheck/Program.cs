@@ -1262,7 +1262,8 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
         // #30: every Ui.L("Key") used by the app exists in English.
         var uiKeys = Directory.EnumerateFiles(ui, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar))
-            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"Ui\.L\(\s*""([A-Za-z0-9_]+)""").Select(m => m.Groups[1].Value))
+            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"Ui\.(?:L|En|Err)\(\s*""([A-Za-z0-9_]+)""|""(Ab_Chk_[A-Za-z0-9_]+)""").Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value))
+            // #34: also Ui.En / Ui.Err keys and the A/B validation keys (returned as plain literals).
             .Distinct().ToList();
         var uiMissing = uiKeys.Where(k => !en.Contains(k)).ToList();
         Check(uiKeys.Count > 50 && uiMissing.Count == 0, $"#30: every Ui.L key exists in Strings.en.xaml ({uiKeys.Count} keys)" + (uiMissing.Count > 0 ? " missing: " + string.Join(", ", uiMissing) : ""));
@@ -1275,7 +1276,7 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
                 .ToDictionary(e => (string)e.Attribute(System.Xml.Linq.XName.Get("Key", "http://schemas.microsoft.com/winfx/2006/xaml"))!, e => e.Value);
         var enV = Values(Path.Combine(ui, "Resources", "Strings.en.xaml"));
         var esV = Values(Path.Combine(ui, "Resources", "Strings.es.xaml"));
-        var coreRx = new System.Text.RegularExpressions.Regex(@"(?:\bT|\bS|\bReject)\(\s*""([A-Za-z0-9_]+)""\s*,\s*(@?)""((?:[^""\\]|\\.|"""")*)""");
+        var coreRx = new System.Text.RegularExpressions.Regex(@"(?:\bT|\bS|\bReject|\bUserMessageException)\(\s*""([A-Za-z0-9_]+)""\s*,\s*(@?)""((?:[^""\\]|\\.|"""")*)""");
         var coreKeys = new Dictionary<string, string>();
         var coreProblems = new List<string>();
         foreach (var coreFile in Directory.EnumerateFiles(Path.Combine(root, "src", "X3DCorePinner.Core"), "*.cs"))
@@ -1335,6 +1336,29 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
             Check(rEn.Contains("newer") && rEs.Contains("más nueva") && rEs.Contains("99"), $"#30: import reason English for the log, Spanish on screen ({rEs})");
             var ov = SystemAudit.OverlayItem(new[] { "Discord" }, null);
             Check(ov.Name == "Apps de superposición / captura" && ov.Detail.StartsWith("En ejecución: Discord"), "#30: audit rows use the UI language: " + ov.Detail);
+            // #34: frame-analysis results - Spanish on screen, English in the JSON / log.
+            var fl = new List<string> { "Application,ProcessID,SwapChainAddress,PresentMode,FrameTime,CPUBusy,GPUBusy" };
+            for (int i = 0; i < 100; i++) fl.Add("cod.exe,1,0x1,Hardware: Independent Flip,5.0,4.0,4.8");
+            string fcsv = Path.GetTempFileName();
+            File.WriteAllLines(fcsv, fl);
+            var fs = PresentMonService.Analyze(fcsv);
+            var fr = FrameResult.From(fs, "cod.exe", "x", true, fcsv, DateTime.Now);
+            string bEs = FrameText.BottleneckDisplay(fs.BottleneckCode, fs.GpuBusyPct, fs.Bottleneck);
+            string vEs = FrameText.VerdictDisplay(fs.VerdictCode, fs.PresentModes[0].Mode, fs.PresentVerdict);
+            Check(fs.Bottleneck.StartsWith("GPU-bound - GPU busy 96%") && fr.Bottleneck == fs.Bottleneck && fs.PresentVerdict.StartsWith("Good")
+                  && bEs.StartsWith("Limitado por la GPU") && bEs.Contains("96%") && vEs.StartsWith("Bien") && FrameText.LowsDefinition.Contains("percentil"),
+                  $"#34: frame results Spanish on screen ({bEs}), English in JSON/log ({fs.Bottleneck})");
+            // A v1.4 capture (no codes in the JSON) still renders translated from its stored English.
+            var old = FrameResults.Load(WriteTemp("{\"Game\":\"cod.exe\",\"Bottleneck\":\"CPU / engine-bound - GPU busy only 61% of each frame. CPU-side tuning sets the FPS.\",\"PresentVerdict\":\"Composed by DWM - an overlay, HDR/MPO setting or window state is forcing desktop composition (adds latency, costs FPS).\",\"MainPresentMode\":\"Composed: Flip\"}"));
+            string obEs = old == null ? "" : FrameText.BottleneckDisplay(old.BottleneckCode, old.GpuBusyPct, old.Bottleneck);
+            string ovEs = old == null ? "" : FrameText.VerdictDisplay(old.VerdictCode, old.MainPresentMode, old.PresentVerdict);
+            Check(old != null && old.BottleneckCode == "" && obEs.StartsWith("Limitado por la CPU") && obEs.Contains("61%") && ovEs.StartsWith("Compuesto por DWM"),
+                  $"#34: a v1.4 capture (no codes) loads and is shown translated ({obEs})");
+            Check(FrameText.VerdictDisplay(FrameText.VerdictOther, "Hardware Composed: Independent Flip", "Hardware Composed: Independent Flip") == "Hardware Composed: Independent Flip"
+                  && FrameText.BottleneckDisplay("", null, "something else") == "something else",
+                  "#34: unknown present modes / old texts are shown as PresentMon / the file reported them");
+            try { PresentMonService.Analyze(WriteTemp("")); Check(false, "#34: empty CSV throws"); }
+            catch (UserMessageException ex) { Check(ex.Message == "The PresentMon CSV is empty." && ex.DisplayMessage == "El CSV de PresentMon está vacío.", $"#34: PresentMon errors English in Message (log), Spanish in DisplayMessage ({ex.DisplayMessage})"); }
             CoreText.Lookup = k => k == "Ccd_N" ? "CCD {0} {1}" : null;   // broken translation (extra placeholder)
             Check(CpuTopology.FromL3("x", 32, L3((32, 0xF))).Ccds[0].Label == "CCD 0", "#30: a broken translation falls back to English instead of throwing");
             CoreText.Lookup = k => k == "Ccd_VCache" ? "CCD {3}" : null;   // placeholder in a no-argument text
@@ -1344,10 +1368,47 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
     }
 }
 
+// #34: the FrameText English constants and the literal copies in its CoreText.T calls agree
+// (Lookup = null renders the literal; the English helpers use the constants).
+CoreText.Lookup = null;
+Check(FrameText.BottleneckDisplay(FrameText.BottleneckGpu, 97, "") == FrameText.BottleneckEnglish(FrameText.BottleneckGpu, 97)
+      && FrameText.BottleneckDisplay(FrameText.BottleneckCpu, 50, "") == FrameText.BottleneckEnglish(FrameText.BottleneckCpu, 50)
+      && FrameText.BottleneckDisplay(FrameText.BottleneckBalanced, 85, "") == FrameText.BottleneckEnglish(FrameText.BottleneckBalanced, 85)
+      && FrameText.BottleneckDisplay(FrameText.BottleneckUnknown, null, "") == FrameText.BottleneckEnglish(FrameText.BottleneckUnknown, null)
+      && FrameText.VerdictDisplay(FrameText.VerdictFlip, "", "") == FrameText.VerdictEnglish(FrameText.VerdictFlip, "")
+      && FrameText.VerdictDisplay(FrameText.VerdictComposed, "", "") == FrameText.VerdictEnglish(FrameText.VerdictComposed, "")
+      && FrameText.VerdictDisplay(FrameText.VerdictUnknown, "", "") == FrameText.VerdictEnglish(FrameText.VerdictUnknown, "")
+      && FrameText.LowsDefinition == FrameStats.LowsDefinition,
+      "#34: FrameText English constants match the CoreText literals");
+// #34: round trip - every English result maps back to its own code (old captures).
+Check(new[] { (FrameText.BottleneckGpu, (int?)93), (FrameText.BottleneckCpu, 40), (FrameText.BottleneckBalanced, 85), (FrameText.BottleneckUnknown, null) }
+        .All(t => FrameText.BottleneckDisplay("", null, FrameText.BottleneckEnglish(t.Item1, t.Item2)) == FrameText.BottleneckDisplay(t.Item1, t.Item2, "")),
+      "#34: stored English bottleneck texts map back to their codes");
+
+// #36: retention input - ASCII digits only, clamped; anything else keeps the saved value.
+{
+    bool P(string? t, int min, int max, out int d) => AppConfig.TryParseDays(t, min, max, out d);
+    Check(P("30", 0, 365, out int d1) && d1 == 30 && P(" 7 ", 1, 365, out int d2) && d2 == 7
+          && P("0", 1, 365, out int d3) && d3 == 1 && P("0", 0, 365, out int d4) && d4 == 0 && P("9999", 1, 365, out int d5) && d5 == 365,
+          "#36: retention days parse and clamp (0 -> 1 for logs, 0 = keep all for history, 9999 -> 365)");
+    Check(new[] { "", " ", "-5", "+5", "3.5", "3,5", "1 4", "abc", "١٤", "99999999999", null }.All(t => !P(t, 0, 365, out _)),
+          "#36: invalid retention input is rejected (sign, separators, non-ASCII digits, overflow, empty)");
+    var rc = new AppConfig { LogRetentionDays = 0, SessionRetentionDays = 500 };
+    rc.Normalize();
+    Check(rc.LogRetentionDays == AppConfig.LogRetentionMin && rc.SessionRetentionDays == AppConfig.SessionRetentionMax, "#36: Normalize uses the same retention ranges");
+}
+
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
 return fails;
 
 // ---------------------------------------------------------------- fakes
+
+static string WriteTemp(string content)
+{
+    string p = Path.GetTempFileName();
+    File.WriteAllText(p, content);
+    return p;
+}
 
 sealed class Fakes
 {

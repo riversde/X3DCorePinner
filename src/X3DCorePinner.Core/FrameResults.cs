@@ -21,7 +21,10 @@ public sealed record FrameResult(
     string MainPresentMode,
     double MainPresentModePct,
     string Bottleneck,
-    string PresentVerdict)
+    string PresentVerdict,
+    string BottleneckCode = "",
+    int? GpuBusyPct = null,
+    string VerdictCode = "")
 {
     public static FrameResult From(FrameStats s, string game, string label, bool? protectionOn, string csvFile, DateTime capturedAt) =>
         new(game, label, capturedAt, protectionOn, Path.GetFileName(csvFile), s.Frames,
@@ -29,7 +32,7 @@ public sealed record FrameResult(
             s.AvgCpuBusyMs, s.AvgGpuBusyMs, s.AvgLatencyMs,
             s.PresentModes.Count > 0 ? s.PresentModes[0].Mode : "",
             s.PresentModes.Count > 0 ? s.PresentModes[0].SharePct : 0,
-            s.Bottleneck, s.PresentVerdict);
+            s.Bottleneck, s.PresentVerdict, s.BottleneckCode, s.GpuBusyPct, s.VerdictCode);
 }
 
 /// <summary>One row of an A/B comparison.</summary>

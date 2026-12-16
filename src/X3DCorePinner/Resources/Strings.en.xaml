@@ -360,4 +360,27 @@ While it runs, your background apps move to the frequency CCD.</sys:String>
     <sys:String x:Key="Lang_Spanish">Español</sys:String>
     <sys:String x:Key="Msg_Language_Next_Start">The new language will be used the next time you start X3D Core Pinner.</sys:String>
     <sys:String x:Key="Msg_Language_Save_Failed">The language could not be saved (see the log). The previous setting is kept.</sys:String>
+    <!-- v1.5: #34 frame-analysis texts, #36 retention -->
+    <sys:String x:Key="Lbl_Keep_Logs">Keep logs for</sys:String>
+    <sys:String x:Key="Lbl_Days_Logs_Range">days (1-365)</sys:String>
+    <sys:String x:Key="Lbl_Keep_History">Keep game-session history for</sys:String>
+    <sys:String x:Key="Lbl_Days_History_Range">days (0 = keep all, up to 365)</sys:String>
+    <sys:String x:Key="Lbl_Retention_Hint">Older logs are deleted at the next start; older sessions when the next game session is recorded. Frame-analysis reports are kept until you delete them (Frame analysis &gt; Open reports folder). See PRIVACY.md.</sys:String>
+    <sys:String x:Key="Msg_Settings_Save_Failed">The setting could not be saved (see the log). The previous value is kept.</sys:String>
+    <sys:String x:Key="Fa_Lows_Definition">1% / 0.1% low = FPS at the 99th / 99.9th percentile frame time.</sys:String>
+    <sys:String x:Key="Fa_Bottleneck_Gpu">GPU-bound - GPU busy {0}% of each frame. GPU settings / resolution / upscaler set the FPS.</sys:String>
+    <sys:String x:Key="Fa_Bottleneck_Cpu">CPU / engine-bound - GPU busy only {0}% of each frame. CPU-side tuning sets the FPS.</sys:String>
+    <sys:String x:Key="Fa_Bottleneck_Balanced">Balanced - GPU busy {0}% of each frame.</sys:String>
+    <sys:String x:Key="Fa_Bottleneck_Unknown">Unknown (no GPU busy data)</sys:String>
+    <sys:String x:Key="Fa_Verdict_Flip">Good - frames go straight to the display (Independent Flip).</sys:String>
+    <sys:String x:Key="Fa_Verdict_Composed">Composed by DWM - an overlay, HDR/MPO setting or window state is forcing desktop composition (adds latency, costs FPS).</sys:String>
+    <sys:String x:Key="Fa_Verdict_Unknown">Unknown</sys:String>
+    <sys:String x:Key="Pm_Looking_Up">Looking up the latest PresentMon release on GitHub...</sys:String>
+    <sys:String x:Key="Pm_Downloading">Downloading {0}...</sys:String>
+    <sys:String x:Key="Pm_Capturing">Capturing {0} for {1} s - go back to the game and play...</sys:String>
+    <sys:String x:Key="Pm_Err_No_Build">No PresentMon console (x64) build found in recent GitHub releases.</sys:String>
+    <sys:String x:Key="Pm_Err_No_Data">PresentMon produced no data. Is the game running and rendering? See the log for details.</sys:String>
+    <sys:String x:Key="Pm_Err_Empty_Csv">The PresentMon CSV is empty.</sys:String>
+    <sys:String x:Key="Pm_Err_No_Frame_Column">The PresentMon CSV has no frame-time column.</sys:String>
+    <sys:String x:Key="Pm_Err_No_Frames">No frames were captured.</sys:String>
 </ResourceDictionary>

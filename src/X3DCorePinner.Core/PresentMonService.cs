@@ -19,7 +19,10 @@ public sealed record FrameStats(
     string Bottleneck,
     string PresentVerdict,
     double PointOneLowFps = 0,
-    IReadOnlyList<double>? FrameTimesMs = null)
+    IReadOnlyList<double>? FrameTimesMs = null,
+    string BottleneckCode = "",
+    int? GpuBusyPct = null,
+    string VerdictCode = "")
 {
     /// <summary>
     /// How the lows are computed (shown in the UI): 1% low = 1000 / 99th-percentile frame
@@ -82,7 +85,8 @@ public static class PresentMonService
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("X3DCorePinner", AppInfo.Version));
 
-        progress?.Report("Looking up the latest PresentMon release on GitHub...");
+        // Progress text is for the screen only (never logged), so it is in the UI language (#34).
+        progress?.Report(CoreText.T("Pm_Looking_Up", "Looking up the latest PresentMon release on GitHub..."));
         string json = await http.GetStringAsync("https://api.github.com/repos/GameTechDev/PresentMon/releases?per_page=15", ct).ConfigureAwait(false);
         using var doc = JsonDocument.Parse(json);
 
@@ -97,7 +101,7 @@ public static class PresentMonService
                 string url = a.GetProperty("browser_download_url").GetString() ?? "";
                 if (!url.StartsWith("https://github.com/GameTechDev/", StringComparison.OrdinalIgnoreCase)) continue;
 
-                progress?.Report($"Downloading {name}...");
+                progress?.Report(CoreText.T("Pm_Downloading", "Downloading {0}...", name));
                 string dest = Path.Combine(ToolDir, name);
                 string tmp = dest + ".part";
                 await using (var src = await http.GetStreamAsync(url, ct).ConfigureAwait(false))
@@ -112,7 +116,7 @@ public static class PresentMonService
                 return dest;
             }
         }
-        throw new InvalidOperationException("No PresentMon console (x64) build found in recent GitHub releases.");
+        throw new UserMessageException("Pm_Err_No_Build", "No PresentMon console (x64) build found in recent GitHub releases.");
     }
 
     /// <summary>Capture <paramref name="processExe"/> for N seconds into a CSV. Returns the CSV path.</summary>
@@ -129,12 +133,12 @@ public static class PresentMonService
 
         foreach (var args in argSets)
         {
-            progress?.Report($"Capturing {processExe} for {seconds} s - go back to the game and play...");
+            progress?.Report(CoreText.T("Pm_Capturing", "Capturing {0} for {1} s - go back to the game and play...", processExe, seconds));
             var result = await Task.Run(() => ProcessRunner.Run(presentMonExe, args, (seconds + 30) * 1000), ct).ConfigureAwait(false);
             if (File.Exists(csv)) return csv;
             Log.Warn($"PresentMon attempt produced no CSV (exit {result.ExitCode}): {Trim(result.Output, 300)}");
         }
-        throw new InvalidOperationException("PresentMon produced no data. Is the game running and rendering? See the log for details.");
+        throw new UserMessageException("Pm_Err_No_Data", "PresentMon produced no data. Is the game running and rendering? See the log for details.");
     }
 
     private static string Trim(string s, int max) => s.Length <= max ? s.Trim() : s[..max].Trim() + "...";
@@ -145,7 +149,7 @@ public static class PresentMonService
     public static FrameStats Analyze(string csvPath)
     {
         using var reader = new StreamReader(csvPath);
-        string? header = reader.ReadLine() ?? throw new InvalidDataException("Empty CSV.");
+        string? header = reader.ReadLine() ?? throw new UserMessageException("Pm_Err_Empty_Csv", "The PresentMon CSV is empty.");
         var cols = SplitCsv(header);
         int Col(params string[] names)
         {
@@ -163,7 +167,7 @@ public static class PresentMonService
         int cLat = Col("DisplayLatency", "MsUntilDisplayed");
         int cMode = Col("PresentMode");
         int cSwap = Col("SwapChainAddress");
-        if (cFrame < 0) throw new InvalidDataException("CSV has no frame-time column.");
+        if (cFrame < 0) throw new UserMessageException("Pm_Err_No_Frame_Column", "The PresentMon CSV has no frame-time column.");
 
         var rows = new List<string[]>();
         string? line;
@@ -187,7 +191,7 @@ public static class PresentMonService
             i >= 0 && i < r.Length && double.TryParse(r[i], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
 
         var ft = rows.Select(r => Num(r, cFrame)).Where(v => v is > 0).Select(v => v!.Value).ToList();
-        if (ft.Count == 0) throw new InvalidDataException("No frames captured.");
+        if (ft.Count == 0) throw new UserMessageException("Pm_Err_No_Frames", "No frames were captured.");
         var gpu = rows.Select(r => Num(r, cGpu)).Where(v => v.HasValue).Select(v => v!.Value).ToList();
         var cpu = rows.Select(r => Num(r, cCpu)).Where(v => v.HasValue).Select(v => v!.Value).ToList();
         var lat = rows.Select(r => Num(r, cLat)).Where(v => v is > 0).Select(v => v!.Value).ToList();
@@ -206,22 +210,21 @@ public static class PresentMonService
             : new List<(string, double)>();
 
         double? avgGpu = gpu.Count > 0 ? gpu.Average() : null;
-        string bottleneck = "Unknown (no GPU busy data)";
+        // Stable codes (#34): the English text is stored in the capture JSON and logged; the
+        // screen renders the code in the UI language (FrameText).
+        string bottleneckCode = FrameText.BottleneckUnknown;
+        int? gpuPct = null;
         if (avgGpu.HasValue)
         {
             double ratio = avgGpu.Value / avgFt;
-            int pct = (int)Math.Round(ratio * 100);
-            bottleneck = ratio >= 0.90 ? $"GPU-bound - GPU busy {pct}% of each frame. GPU settings / resolution / upscaler set the FPS."
-                       : ratio < 0.80 ? $"CPU / engine-bound - GPU busy only {pct}% of each frame. CPU-side tuning sets the FPS."
-                       : $"Balanced - GPU busy {pct}% of each frame.";
+            gpuPct = (int)Math.Round(ratio * 100);
+            bottleneckCode = ratio >= 0.90 ? FrameText.BottleneckGpu : ratio < 0.80 ? FrameText.BottleneckCpu : FrameText.BottleneckBalanced;
         }
+        string bottleneck = FrameText.BottleneckEnglish(bottleneckCode, gpuPct);
 
-        string verdict = modes.Count == 0 ? "Unknown"
-            : modes[0].Item1.Contains("Independent Flip", StringComparison.OrdinalIgnoreCase)
-                ? "Good - frames go straight to the display (Independent Flip)."
-                : modes[0].Item1.Contains("Composed", StringComparison.OrdinalIgnoreCase)
-                    ? "Composed by DWM - an overlay, HDR/MPO setting or window state is forcing desktop composition (adds latency, costs FPS)."
-                    : modes[0].Item1;
+        string mainMode = modes.Count == 0 ? "" : modes[0].Item1;
+        string verdictCode = FrameText.VerdictCodeFor(modes.Count == 0 ? null : mainMode);
+        string verdict = FrameText.VerdictEnglish(verdictCode, mainMode);
 
         return new FrameStats(
             ft.Count,
@@ -235,7 +238,10 @@ public static class PresentMonService
             bottleneck,
             verdict,
             Math.Round(1000.0 / p999, 1),
-            ft);
+            ft,
+            bottleneckCode,
+            gpuPct,
+            verdictCode);
     }
 
     /// <summary>Nearest-rank percentile on an ascending list (same rule v1.x used for the 1% low).</summary>

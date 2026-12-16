@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (1.5.0)
+Frame analysis in Spanish, retention settings.
+
+- **Frame analysis in Spanish (#34).** The bottleneck and present-mode verdicts, the 1% / 0.1% low definition, the PresentMon download and capture progress messages and the PresentMon / A/B error messages now follow the UI language. Saved results (`Reports\PresentMon_*.json`) and the log keep the English text, so files from earlier versions load unchanged and are shown translated too. Errors shown in Spanish are now written to the log in English.
+- **New: data retention in Settings (#36).** *Keep logs for* (1-365 days, default 14) and *Keep game-session history for* (0-365 days, 0 = keep all, default 30). Values are saved right away; if saving fails the previous value is kept and a message says so. Anything that is not a plain number is ignored. Old logs are deleted at the next start and old sessions when the next session is recorded, as before. PRIVACY.md describes the settings.
+
 ## 1.4.0 - 2026-12-12
 Spanish UI mostly completed, Intel CPU label fix, safer publish script.
 
