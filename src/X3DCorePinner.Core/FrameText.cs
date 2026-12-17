@@ -101,7 +101,7 @@ public static class FrameText
     };
 
     private static Regex Exact(string template) =>
-        new("^" + Regex.Escape(template).Replace(@"\{0}", @"(-?\d+)") + "$", RegexOptions.CultureInvariant);
+        new(@"\A" + Regex.Escape(template).Replace(@"\{0}", @"(-?\d+)") + @"\z", RegexOptions.CultureInvariant);   // \z: no match before a final LF
 
     internal static (string Code, int? Pct) BottleneckFromEnglish(string? text)
     {

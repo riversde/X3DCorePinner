@@ -62,7 +62,10 @@ public sealed class AppConfig
     public static bool IsAcceptableDaysPaste(string? current, int selectionStart, int selectionLength, string? pasted)
     {
         if (string.IsNullOrEmpty(pasted)) return false;
-        foreach (char c in pasted) if (char.IsControl(c)) return false;   // CR, LF, tab, NUL, ...
+        // Allow-list (review v1.5 verify-1 B1): only ASCII digits and ASCII spaces. Anything else -
+        // CR/LF, tab, NUL, U+0085, U+2028/U+2029 (WPF line breaks that char.IsControl misses and
+        // string.Trim removes) - could make WPF insert less than was validated.
+        foreach (char c in pasted) if (!(c == ' ' || (c >= '0' && c <= '9'))) return false;
         string cur = current ?? "";
         int start = Math.Clamp(selectionStart, 0, cur.Length);
         int len = Math.Clamp(selectionLength, 0, cur.Length - start);

@@ -1398,6 +1398,15 @@ Check(AppConfig.IsAcceptableDaysPaste("0", 0, 1, "14") && AppConfig.IsAcceptable
       && !AppConfig.IsAcceptableDaysPaste("1", 1, 0, " 4") && !AppConfig.IsAcceptableDaysPaste("abc", 3, 0, "5") && !AppConfig.IsAcceptableDaysPaste("-", 1, 0, "7"),
       "B1: a single plain number pastes normally; the whole prospective text is judged (3 + 0 -> 30, '-' + 3 rejected)");
 
+// Review v1.5 verify-1 B1: Unicode line separators (WPF line breaks) in a partial-selection paste.
+Check(!AppConfig.IsAcceptableDaysPaste("14", 0, 1, " \u20283") && !AppConfig.IsAcceptableDaysPaste("31", 0, 1, " \u20293")
+      && !AppConfig.IsAcceptableDaysPaste("14", 0, 2, "7\u2028") && !AppConfig.IsAcceptableDaysPaste("14", 0, 2, "7\u2029")
+      && !AppConfig.IsAcceptableDaysPaste("14", 0, 2, "7\u0085") && !AppConfig.IsAcceptableDaysPaste("14", 0, 2, "\u00A07")
+      && !AppConfig.IsAcceptableDaysPaste("14", 0, 2, "\u0661\u0664") && AppConfig.IsAcceptableDaysPaste("14", 0, 2, " 21 "),
+      "B1 verify-1: U+2028/U+2029/NEL/NBSP/non-ASCII digits rejected even in a partial-selection paste; ASCII digits and spaces accepted");
+Check(FrameText.BottleneckFromEnglish("Balanced - GPU busy 85% of each frame.\n") == ("", null),
+      "F1 verify-1: legacy match is strict to end of string (no match before a final LF)");
+
 // Review v1.5 F1/F2/F3: exact legacy templates, empty mode cell parity, swap-chain column without rows.
 CoreText.Lookup = null;
 Check(FrameText.BottleneckDisplay("", null, "GPU-bound - GPU busy -10% of each frame. GPU settings / resolution / upscaler set the FPS.")
@@ -1413,6 +1422,9 @@ Check(FrameText.BottleneckDisplay("", null, "GPU-bound - GPU busy -10% of each f
     File.WriteAllLines(mc, ml);
     var me = PresentMonService.Analyze(mc);
     Check(me.PresentVerdict == "" && me.VerdictCode == FrameText.VerdictOther, $"F2: an empty present-mode cell stores \"\" as v1.4 did ('{me.PresentVerdict}')");
+    // Frame-time-only rows (no swap-chain value) are usable: analysed without the swap-chain filter.
+    File.WriteAllLines(mc, new[] { "FrameTime,SwapChainAddress", "5" });
+    Check(PresentMonService.Analyze(mc).AvgFps == 200, "F3 verify-1: rows with a frame time but no swap-chain value are analysed without the filter (200 FPS)");
     File.WriteAllLines(mc, new[] { "Application,FrameTime,SwapChainAddress", "5" });
     try { PresentMonService.Analyze(mc); Check(false, "F3: rows without the swap-chain column"); }
     catch (UserMessageException ex) { Check(ex.Message == "No frames were captured.", "F3: rows without the swap-chain column give the bilingual 'no frames' error (" + ex.Message + ")"); }
