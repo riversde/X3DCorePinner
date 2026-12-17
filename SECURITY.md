@@ -27,7 +27,7 @@ Config files (game and app lists) are plain JSON with no executable paths, so ta
 
 ## Known limitations
 
-- Releases are not code-signed yet, so SmartScreen warns on first run. Verify the SHA-256 published with each release, or build from source (`build.cmd`).
+- Releases are not code-signed yet, so SmartScreen warns on first run. Signing through SignPath Foundation is in progress ([CODE_SIGNING.md](CODE_SIGNING.md)). Until then, verify the SHA-256 published with each release, or build from source (`build.cmd`).
 - A second program could pre-create the app's single-instance mutex and stop it from starting (denial of service only).
 
 ## Reporting a vulnerability

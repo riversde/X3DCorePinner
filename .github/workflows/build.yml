@@ -81,7 +81,9 @@ jobs:
           if (-not ($files | Where-Object { $_ -like '*.zip' }))       { throw 'zip missing from dist' }
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title "X3D Core Pinner $tag" --generate-notes
+            # Every release page links the code signing policy (SignPath Foundation requirement).
+            $notes = "**Code signing policy:** https://github.com/${{ github.repository }}/blob/main/CODE_SIGNING.md - verify downloads with the published .sha256 files.`n`nChanges: see [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/$tag/CHANGELOG.md)."
+            gh release create $tag --title "X3D Core Pinner $tag" --notes $notes --generate-notes
             if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
           }
           gh release upload $tag @files --clobber

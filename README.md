@@ -91,7 +91,13 @@ Use **Frame analysis > A/B: protection off vs on** in a real match: it captures 
 
 **Where are settings stored?** In portable mode (the release ZIP ships with `portable.flag`), in a `Data` folder next to the exe. Delete `portable.flag` to use `%APPDATA%\X3DCorePinner` and `%LOCALAPPDATA%\X3DCorePinner` instead. What the app stores, for how long, and how to delete it: [PRIVACY.md](PRIVACY.md).
 
-**Windows SmartScreen warns about the exe.** Releases are not code-signed yet. Verify the SHA-256 published with each release, or build it yourself.
+**Windows SmartScreen warns about the exe.** Releases are not code-signed yet; signing through SignPath Foundation is in progress (see [Code signing policy](#code-signing-policy)). Until then, verify the SHA-256 published with each release, or build it yourself.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). The application is pending, and releases up to v1.5.0 are not signed.
+
+The full policy is in [CODE_SIGNING.md](CODE_SIGNING.md): what is signed, team roles (committer, reviewer and approver: [riversde](https://github.com/riversde)), privacy ([PRIVACY.md](PRIVACY.md)) and how to verify a download.
 
 ## Build from source
 
