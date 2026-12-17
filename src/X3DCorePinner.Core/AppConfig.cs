@@ -43,6 +43,46 @@ public sealed class AppConfig
     public bool CloseToTray { get; set; } = true;
     public int LogRetentionDays { get; set; } = 14;
 
+    /// <summary>#36: allowed ranges (also used by the Settings panel).</summary>
+    public const int LogRetentionMin = 1, LogRetentionMax = 365;
+    public const int SessionRetentionMin = 0, SessionRetentionMax = 365;
+
+    /// <summary>
+    /// #36: parse a "days" box. Only plain ASCII digits (no sign, spaces inside, separators or
+    /// culture digits); the value is clamped to [min, max]. Returns false for anything else so
+    /// the caller keeps the saved value - a typo must never become a short retention.
+    /// </summary>
+    /// <summary>
+    /// #36 / review v1.5 B1: decide a paste into a "days" box BEFORE WPF filters it. A single-line
+    /// TextBox keeps only the first line of a multi-line paste, so "1\r\n4" would silently become
+    /// "1". A paste is accepted only when the pasted text has no line breaks or other control
+    /// characters and the full prospective box text (current text with the selection replaced)
+    /// is a plain number. Anything else is cancelled and the box keeps its value.
+    /// </summary>
+    public static bool IsAcceptableDaysPaste(string? current, int selectionStart, int selectionLength, string? pasted)
+    {
+        if (string.IsNullOrEmpty(pasted)) return false;
+        // Allow-list (review v1.5 verify-1 B1): only ASCII digits and ASCII spaces. Anything else -
+        // CR/LF, tab, NUL, U+0085, U+2028/U+2029 (WPF line breaks that char.IsControl misses and
+        // string.Trim removes) - could make WPF insert less than was validated.
+        foreach (char c in pasted) if (!(c == ' ' || (c >= '0' && c <= '9'))) return false;
+        string cur = current ?? "";
+        int start = Math.Clamp(selectionStart, 0, cur.Length);
+        int len = Math.Clamp(selectionLength, 0, cur.Length - start);
+        string prospective = cur.Substring(0, start) + pasted + cur.Substring(start + len);
+        return TryParseDays(prospective, 0, int.MaxValue, out _);
+    }
+
+    public static bool TryParseDays(string? text, int min, int max, out int days)
+    {
+        days = 0;
+        string t = (text ?? "").Trim();
+        if (t.Length == 0 || t.Length > 6) return false;
+        foreach (char c in t) if (c < '0' || c > '9') return false;
+        days = Math.Clamp(int.Parse(t, System.Globalization.CultureInfo.InvariantCulture), min, max);
+        return true;
+    }
+
     /// <summary>#9: keep game-session history for this many days (0 = keep everything).</summary>
     public int SessionRetentionDays { get; set; } = 30;
 
@@ -205,8 +245,8 @@ public sealed class AppConfig
             .Where(a => !Games.Contains(a, StringComparer.OrdinalIgnoreCase))
             .ToList();
         IntervalSeconds = Math.Clamp(IntervalSeconds, 2, 60);
-        LogRetentionDays = Math.Clamp(LogRetentionDays, 1, 365);
-        SessionRetentionDays = Math.Clamp(SessionRetentionDays, 0, 365);
+        LogRetentionDays = Math.Clamp(LogRetentionDays, LogRetentionMin, LogRetentionMax);
+        SessionRetentionDays = Math.Clamp(SessionRetentionDays, SessionRetentionMin, SessionRetentionMax);
 
         // #10: normalize profiles - exe names normalized, de-duplicated, lists normalized.
         Profiles = (Profiles ?? new List<GameProfile>())

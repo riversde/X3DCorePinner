@@ -60,6 +60,7 @@ namespace X3DCorePinner
         private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
         /// <summary>Set while an operation needs exclusive control of protection (Frame analysis A/B run).</summary>
+        /// <summary>String key of the running exclusive operation (e.g. "Op_Ab_Run"); null when none.</summary>
         public string? ExclusiveOperation { get; set; }
 
         /// <summary>Result of crash recovery at this start, shown on the dashboard until dismissed (null = none).</summary>
@@ -461,7 +462,7 @@ namespace X3DCorePinner
             if (!Engine.IsActive && !EnsureOwnership()) return;
             if (ExclusiveOperation != null)
             {
-                Tray.Notify(AppInfo.ProductName, Ui.L("Notif_Exclusive_Running", ExclusiveOperation));
+                Tray.Notify(AppInfo.ProductName, Ui.L("Notif_Exclusive_Running", Ui.L(ExclusiveOperation)));
                 return;
             }
             if (Engine.IsActive)

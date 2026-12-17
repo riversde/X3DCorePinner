@@ -173,6 +173,18 @@
                                         <TextBox x:Name="TxtInterval" Width="48" Margin="8,0" TextAlignment="Center" LostFocus="TxtInterval_LostFocus" />
                                         <TextBlock Text="{DynamicResource seconds}" VerticalAlignment="Center" />
                                     </StackPanel>
+                                    <!-- #36: data retention (see PRIVACY.md) -->
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                        <TextBlock Text="{DynamicResource Lbl_Keep_Logs}" VerticalAlignment="Center" />
+                                        <TextBox x:Name="TxtLogRetention" Width="48" Margin="8,0" TextAlignment="Center" LostFocus="TxtRetention_LostFocus" />
+                                        <TextBlock Text="{DynamicResource Lbl_Days_Logs_Range}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                        <TextBlock Text="{DynamicResource Lbl_Keep_History}" VerticalAlignment="Center" />
+                                        <TextBox x:Name="TxtHistoryRetention" Width="48" Margin="8,0" TextAlignment="Center" LostFocus="TxtRetention_LostFocus" />
+                                        <TextBlock Text="{DynamicResource Lbl_Days_History_Range}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock Text="{DynamicResource Lbl_Retention_Hint}" Style="{StaticResource Sub}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Border>
                         </Grid>

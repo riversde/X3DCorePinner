@@ -34,6 +34,9 @@ namespace X3DCorePinner
         public MainWindow()
         {
             InitializeComponent();
+            // Review v1.5 B1: validate pastes into the retention boxes before WPF keeps only the first line.
+            DataObject.AddPastingHandler(TxtLogRetention, RetentionBox_Pasting);
+            DataObject.AddPastingHandler(TxtHistoryRetention, RetentionBox_Pasting);
 
             SourceInitialized += (_, _) => NativeWindow.UseDarkTitleBar(this);
             Closing += MainWindow_Closing;
@@ -293,6 +296,8 @@ namespace X3DCorePinner
                     _ => "auto"
                 };
                 TxtInterval.Text = _app.Config.IntervalSeconds.ToString();
+                TxtLogRetention.Text = _app.Config.LogRetentionDays.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                TxtHistoryRetention.Text = _app.Config.SessionRetentionDays.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 bool installed = false;
                 try { installed = StartupTask.IsInstalled(); } catch { }
                 ChkStartup.IsChecked = installed;
@@ -376,6 +381,59 @@ namespace X3DCorePinner
                 _app.SaveConfig();
             }
             TxtInterval.Text = _app.Config.IntervalSeconds.ToString();
+        }
+
+        /// <summary>
+        /// #36: log / session-history retention. Saved on a copy and published only when it is on
+        /// disk (same rule as the language). Invalid input keeps the saved value. Nothing is deleted
+        /// here: old logs go at the next start, old sessions when the next session is recorded.
+        /// </summary>
+        private void RetentionBox_Pasting(object sender, DataObjectPastingEventArgs e)
+        {
+            var box = (TextBox)sender;
+            string? pasted = e.SourceDataObject.GetDataPresent(DataFormats.UnicodeText, true)
+                ? e.SourceDataObject.GetData(DataFormats.UnicodeText, true) as string
+                : null;
+            if (!AppConfig.IsAcceptableDaysPaste(box.Text, box.SelectionStart, box.SelectionLength, pasted))
+            {
+                e.CancelCommand();
+                Log.Warn($"Retention paste ignored: not a single plain number ({(box == TxtLogRetention ? "logs" : "session history")}).");
+            }
+        }
+
+        private void TxtRetention_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loadingSettings) return;
+            bool isLog = ReferenceEquals(sender, TxtLogRetention);
+            var box = isLog ? TxtLogRetention : TxtHistoryRetention;
+            int current = isLog ? _app.Config.LogRetentionDays : _app.Config.SessionRetentionDays;
+            bool ok = isLog
+                ? AppConfig.TryParseDays(box.Text, AppConfig.LogRetentionMin, AppConfig.LogRetentionMax, out int days)
+                : AppConfig.TryParseDays(box.Text, AppConfig.SessionRetentionMin, AppConfig.SessionRetentionMax, out days);
+            if (ok && days != current && !isLog && current == 0)
+            {
+                // Keep-all -> a finite period deletes older sessions at the next recorded session: confirm.
+                var answer = MessageBox.Show(this, Ui.L("Msg_History_Limit_Confirm", days), AppInfo.ProductName,
+                    MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+                if (answer != MessageBoxResult.OK) ok = false;
+            }
+            if (ok && days != current)
+            {
+                var updated = _app.Config.Clone();
+                if (isLog) updated.LogRetentionDays = days; else updated.SessionRetentionDays = days;
+                if (updated.TrySave())
+                {
+                    _app.PublishConfig(updated);
+                    current = days;
+                    Log.Info(isLog ? $"Log retention set to {days} days." : $"Session-history retention set to {days} days{(days == 0 ? " (keep all)" : "")}.");
+                }
+                else
+                {
+                    Log.Warn($"{(isLog ? "Log" : "Session-history")} retention {days} could not be saved; keeping {current}.");
+                    MessageBox.Show(this, Ui.L("Msg_Settings_Save_Failed"), AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+            box.Text = current.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // =================================================================== dashboard buttons
@@ -640,10 +698,11 @@ namespace X3DCorePinner
             progress.Report(Ui.L("Fa_Analyzing"));
             var stats = await Task.Run(() => PresentMonService.Analyze(csv));
             // Check the conditions BEFORE publishing a labelled result.
-            if (validate?.Invoke() is string invalid)
+            // validate returns a string key (#34: English in the log, UI language on screen).
+            if (validate?.Invoke() is string invalidKey)
             {
-                Log.Warn($"Frame analysis {game} [{label}] discarded: {invalid} (CSV kept: {csv})");
-                throw new InvalidOperationException(invalid);
+                Log.Warn($"Frame analysis {game} [{label}] discarded: {Ui.En(invalidKey)} (CSV kept: {csv})");
+                throw Ui.Err(invalidKey);
             }
             var result = FrameResult.From(stats, game, label, protectionOn, csv, DateTime.Now);
             string? json = FrameResults.Save(result, csv);
@@ -677,7 +736,7 @@ namespace X3DCorePinner
             }
             catch (Exception ex)
             {
-                FaProgress.Text = Ui.L("Fa_Failed", ex.Message);
+                FaProgress.Text = Ui.L("Fa_Failed", UserMessageException.DisplayText(ex));
                 Log.Error($"Frame analysis failed: {ex}");
             }
             finally
@@ -720,7 +779,7 @@ namespace X3DCorePinner
             }
             bool wasRunning = _app.Engine.IsActive;
             int emergencyGen = _app.EmergencyGeneration;
-            _app.ExclusiveOperation = "A frame-analysis A/B run";
+            _app.ExclusiveOperation = "Op_Ab_Run";   // a string key; shown through Ui.L (F3)
             SetFaBusy(true);
             FaAbResults.Visibility = Visibility.Collapsed;
             var progress = new Progress<string>(s => FaProgress.Text = s);
@@ -733,14 +792,14 @@ namespace X3DCorePinner
                 {
                     FaProgress.Text = Ui.L("Ab_Pausing_A");
                     bool stopped = await Task.Run(() => _app.Engine.Stop());
-                    if (!stopped) throw new InvalidOperationException(Ui.L("Ab_Err_NoPause"));
+                    if (!stopped) throw Ui.Err("Ab_Err_NoPause");
                     await Task.Delay(TimeSpan.FromSeconds(3));
                 }
                 if (_app.Engine.PendingRestoreCount > 0 || _app.Engine.HasUnresolvedJournal)
-                    throw new InvalidOperationException(Ui.L("Ab_Err_Pending"));
+                    throw Ui.Err("Ab_Err_Pending");
                 string? CheckA() =>
-                    _app.Engine.IsRunning || _app.Engine.IsActive ? Ui.L("Ab_Chk_A_On")
-                    : _app.EmergencyGeneration != emergencyGen ? Ui.L("Ab_Chk_Emergency")
+                    _app.Engine.IsRunning || _app.Engine.IsActive ? "Ab_Chk_A_On"
+                    : _app.EmergencyGeneration != emergencyGen ? "Ab_Chk_Emergency"
                     : null;
                 var a = await CaptureOnceAsync(game, seconds, "A: protection off", false, stepA, CheckA);
 
@@ -751,14 +810,14 @@ namespace X3DCorePinner
                 while (_app.Engine.State != EngineState.Protecting && DateTime.UtcNow < deadline)
                     await Task.Delay(500);
                 if (_app.Engine.State != EngineState.Protecting)
-                    throw new InvalidOperationException(Ui.L("Ab_Err_NoStart", game));
+                    throw Ui.Err("Ab_Err_NoStart", game);
                 await Task.Delay(TimeSpan.FromSeconds(5)); // let pinned apps settle on the frequency CCD
                 DateTime sessionB = _app.Engine.SessionStart;
                 string? CheckB() =>
-                    _app.Engine.State != EngineState.Protecting ? Ui.L("Ab_Chk_B_Stopped")
+                    _app.Engine.State != EngineState.Protecting ? "Ab_Chk_B_Stopped"
                     : _app.Engine.SessionStart != sessionB || !string.Equals(_app.Engine.CurrentGame, game, StringComparison.OrdinalIgnoreCase)
-                        ? Ui.L("Ab_Chk_B_Changed")
-                    : _app.EmergencyGeneration != emergencyGen ? Ui.L("Ab_Chk_B_Emergency")
+                        ? "Ab_Chk_B_Changed"
+                    : _app.EmergencyGeneration != emergencyGen ? "Ab_Chk_B_Emergency"
                     : null;
                 var b = await CaptureOnceAsync(game, seconds, "B: protection on", true, stepB, CheckB);
                 ShowFrameStats(b.Stats);
@@ -769,7 +828,7 @@ namespace X3DCorePinner
             }
             catch (Exception ex)
             {
-                FaProgress.Text = Ui.L("Ab_Failed", ex.Message);
+                FaProgress.Text = Ui.L("Ab_Failed", UserMessageException.DisplayText(ex));
                 Log.Error($"A/B comparison failed: {ex}");
             }
             finally
@@ -797,7 +856,7 @@ namespace X3DCorePinner
                     else if (wasRunning && _app.Engine.State == EngineState.Paused)
                         FaProgress.Text += "  " + Ui.L("Ab_Resume_After_Pause");
                 }
-                catch (Exception ex) { restoreProblem = restoreProblemUi = ex.Message; }
+                catch (Exception ex) { restoreProblem = ex.Message; restoreProblemUi = UserMessageException.DisplayText(ex); }
                 if (restoreProblem != null)
                 {
                     Log.Error($"Could not put protection back the way it was after A/B: {restoreProblem}");
@@ -832,14 +891,15 @@ namespace X3DCorePinner
             FaResults.Visibility = Visibility.Visible;
             FaFps.Text = s.AvgFps.ToString("0.0");
             FaLow.Text = s.OnePercentLowFps.ToString("0.0");
-            FaLow01.Text = s.PointOneLowFps > 0 ? s.PointOneLowFps.ToString("0.0") : "n/a";
-            FaLowsDef.Text = FrameStats.LowsDefinition;
+            FaLow01.Text = s.PointOneLowFps > 0 ? s.PointOneLowFps.ToString("0.0") : Ui.L("Word_NA");
+            FaLowsDef.Text = FrameText.LowsDefinition;
             FaFrame.Text = $"{s.AvgFrameMs:0.00} ms";
             FaCpu.Text = s.AvgCpuBusyMs.HasValue ? $"{s.AvgCpuBusyMs:0.00} ms" : Ui.L("Word_NA");
             FaGpu.Text = s.AvgGpuBusyMs.HasValue ? $"{s.AvgGpuBusyMs:0.00} ms" : Ui.L("Word_NA");
             FaLat.Text = s.AvgLatencyMs.HasValue ? $"{s.AvgLatencyMs:0.0} ms" : Ui.L("Word_NA");
-            FaBottleneck.Text = s.Bottleneck;
-            FaVerdict.Text = s.PresentVerdict;
+            // #34: the English texts stay in the JSON/log; the screen renders the codes.
+            FaBottleneck.Text = FrameText.BottleneckDisplay(s.BottleneckCode, s.GpuBusyPct, s.Bottleneck);
+            FaVerdict.Text = FrameText.VerdictDisplay(s.VerdictCode, s.PresentModes.Count > 0 ? s.PresentModes[0].Mode : "", s.PresentVerdict);
             FaModes.Text = string.Join("   |   ", s.PresentModes.Select(m => $"{m.Mode}: {m.SharePct}%"));
             _faFrameTimes = s.FrameTimesMs;
             // Draw after layout so the canvas has its real width.
@@ -1150,7 +1210,7 @@ namespace X3DCorePinner
             if (dlg.ShowDialog(this) != true) return;
             if (_app.ExclusiveOperation != null)
             {
-                MessageBox.Show(this, Ui.L("Notif_Exclusive_Running", _app.ExclusiveOperation), AppInfo.ProductName,
+                MessageBox.Show(this, Ui.L("Notif_Exclusive_Running", Ui.L(_app.ExclusiveOperation)), AppInfo.ProductName,
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
