@@ -4,6 +4,8 @@ X3D Core Pinner has no accounts, no telemetry and no analytics, and no server of
 
 ## What is stored, where, and for how long
 
+The retention settings in Dashboard > Settings were added in version 1.5.0. In earlier versions the same limits apply (logs 14 days, history 30 days) and can be changed only by editing `LogRetentionDays` and `SessionRetentionDays` in `config.json` while the app is closed.
+
 Standard install paths are shown. In portable mode (a `portable.flag` file next to the exe) the `%APPDATA%` and `%LOCALAPPDATA%` items are stored in the `Data` folder next to the exe instead; the `%ProgramData%` items (journal and PresentMon) stay where they are.
 
 | Data | Location | Contains | Kept for |

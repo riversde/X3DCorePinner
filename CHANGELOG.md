@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (1.5.0)
+## 1.5.0 - 2026-12-17
 Frame analysis in Spanish, retention settings.
 
 - **Frame analysis in Spanish (#34).** The bottleneck and present-mode verdicts, the 1% / 0.1% low definition, the PresentMon download and capture progress messages and the PresentMon / A/B error messages now follow the UI language. Saved results (`Reports\PresentMon_*.json`) and the log keep the English text, so files from earlier versions load unchanged. Their stored bottleneck and verdict texts are recognized only when they match the exact earlier wording; anything else is shown as stored. The app's own Frame analysis and A/B messages are written to the log in English; messages that come from Windows, the network or PresentMon itself are logged and shown as the system reports them. The "A/B run in progress" notice is now translated too, and a PresentMon file without usable frame rows now gives a clear message instead of an internal error.
