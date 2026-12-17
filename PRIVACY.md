@@ -1,33 +1,33 @@
 # Privacy
 
-X3D Core Pinner has no accounts, no telemetry and no analytics. Everything it stores stays on your PC, and nothing about you or your PC is sent anywhere. This page lists exactly what it stores, for how long, and how to delete it.
+X3D Core Pinner has no accounts, no telemetry and no analytics, and no server of its own. Your settings, game and app names, session history, logs and frame captures stay on your PC and are never uploaded. The only network requests are the two optional GitHub requests described under *Network access*. This page lists what the app stores, for how long, and how to delete it.
 
 ## What is stored, where, and for how long
 
-Standard install paths are shown. In portable mode (a `portable.flag` file next to the exe) the `%APPDATA%` and `%LOCALAPPDATA%` items are stored in the `Data` folder next to the exe instead.
+Standard install paths are shown. In portable mode (a `portable.flag` file next to the exe) the `%APPDATA%` and `%LOCALAPPDATA%` items are stored in the `Data` folder next to the exe instead; the `%ProgramData%` items (journal and PresentMon) stay where they are.
 
 | Data | Location | Contains | Kept for |
 |---|---|---|---|
-| Settings | `%APPDATA%\X3DCorePinner\config.json` | Your Games list, Background apps list, per-game profiles and app settings (process names, no paths) | Until you delete it or uninstall |
-| Logs | `%LOCALAPPDATA%\X3DCorePinner\Logs\` | What the app did: process and game names, times, your CPU model, errors. When *Start with Windows* is set up, the line that records it includes your computer and Windows account name (for example `PC-NAME\User`). | **14 days** by default, then deleted at the next start. Change it under Dashboard > Settings > *Keep logs for* (1-365 days). |
-| Session history | `%LOCALAPPDATA%\X3DCorePinner\history.jsonl` | One line per game session: game exe name, start time, duration, and how many apps were moved and restored | **30 days** by default; older sessions are removed when a new one is recorded. Change it under Dashboard > Settings > *Keep game-session history for* (0-365 days; 0 keeps everything). |
-| Frame-analysis reports | `%LOCALAPPDATA%\X3DCorePinner\Reports\` | Only created when you run *Frame analysis*: the PresentMon capture (CSV) of that game's frame timings and a JSON summary with the game name and results | Until you delete them (*Open reports folder* in the app) or uninstall and choose to delete your data |
-| Crash-recovery journal | `%ProgramData%\X3DCorePinner\pinned.json` (administrators only) | While a game is protected: the name, process ID and original CPU affinity of each moved app, so a crash can be undone | Deleted as soon as the apps are restored |
-| PresentMon tool | `%ProgramData%\X3DCorePinner\Tools\PresentMon\` | Only if you use *Frame analysis*: Intel's PresentMon, downloaded from GitHub | Until uninstall |
+| Settings | `%APPDATA%\X3DCorePinner\config.json` | Your Games list, Background apps list, per-game profiles and app settings (process names, no paths). If the file cannot be read, the old copy is kept next to it as `config.bad.json`. A save in progress briefly uses `config.json.tmp`. | Until you delete it. An uninstall deletes it only if you answer *Yes* to its question (see below). |
+| Logs | `%LOCALAPPDATA%\X3DCorePinner\Logs\` | What the app did: process and game names, times, your CPU model, errors. When *Start with Windows* is set up, the line that records it includes your computer and Windows account name (for example `PC-NAME\User`). | **14 days** by default. Older log files (by last-modified date) are deleted when the app starts normally. Change it under Dashboard > Settings > *Keep logs for* (1-365 days). |
+| Session history | `%LOCALAPPDATA%\X3DCorePinner\history.jsonl` | One line per game session: game exe name, start time, duration, and how many apps were moved and restored | **30 days** by default, counted from each session's start time. Older sessions are removed when the next session is recorded, so a session that started before the limit can be removed right after it is saved. Lines the app cannot read are never deleted automatically. Change it under Dashboard > Settings > *Keep game-session history for* (0-365 days; 0 keeps everything; going from 0 to a limit asks for confirmation). |
+| Frame-analysis reports | `%LOCALAPPDATA%\X3DCorePinner\Reports\` | Only created when you run *Frame analysis*: the PresentMon capture (CSV) of that game's frame timings and a JSON summary with the game name and results. A capture that was discarded (for example an A/B run that was interrupted) keeps its CSV without a summary. The retention settings above do not apply here. | Until you delete them (*Open reports folder* in the app) or uninstall and answer *Yes* to its question |
+| Crash-recovery journal | `%ProgramData%\X3DCorePinner\pinned.json` (administrators only) | While a game is protected: for each moved app its name, process ID, start time, original CPU affinity and whether its priority was lowered, plus the time the journal was saved, so a crash can be undone | Deleted once every app is restored. If an app could not be restored yet, the journal is kept until it can be (it can survive an exit). |
+| PresentMon tool | `%ProgramData%\X3DCorePinner\Tools\PresentMon\` | Only if you use *Frame analysis*: Intel's PresentMon, downloaded from GitHub, with a small file recording its SHA-256 (an interrupted download can leave a `.part` file) | Until uninstall |
 | Settings export | A file **you** choose (About > *Export settings*) | A copy of `config.json` | Until you delete it |
 
 ## Network access
 
-None by default. Only two features you turn on yourself connect to the internet, and neither sends data about you or your PC:
+None by default. Only two features you use or turn on yourself connect to the internet. Neither uploads your settings, names, history, logs or captures:
 
 - *Frame analysis* downloads Intel PresentMon over HTTPS from GitHub (`api.github.com`, `github.com/GameTechDev`).
 - *Check for updates at startup* (off by default) makes one HTTPS request to `https://api.github.com/repos/riversde/X3DCorePinner/releases/latest`.
 
-These are standard requests to GitHub, so GitHub receives your IP address as with any web request; see GitHub's privacy statement. X3D Core Pinner has no server of its own.
+These are standard HTTPS requests to GitHub. As with any web request, GitHub receives your IP address and normal request details, including a user-agent that names the app (`X3DCorePinner/<version>` for the PresentMon download, `X3DCorePinner (update check)` for the update check); see GitHub's privacy statement.
 
 ## How to delete your data
 
-- **Uninstall** (*Settings > Apps*, or `winget uninstall PRFRAG.X3DCorePinner`). This always deletes `%ProgramData%\X3DCorePinner`. An interactive uninstall then asks whether to delete your settings, logs, history and reports as well. A **silent** uninstall (for example `winget uninstall --silent`) skips that question and keeps them, so delete the folders below by hand.
+- **Uninstall** (*Settings > Apps*, or `winget uninstall PRFRAG.X3DCorePinner`). It first has the app put back every app it moved, then deletes `%ProgramData%\X3DCorePinner` (crash journal and PresentMon). An interactive uninstall then asks whether to delete your settings, logs, history and reports as well. A **silent** uninstall (for example `winget uninstall --silent`) skips that question and keeps them, so delete the folders below by hand.
 - **By hand**, at any time (exit the app from the tray icon first): delete `%APPDATA%\X3DCorePinner` and `%LOCALAPPDATA%\X3DCorePinner`. In portable mode, delete the `Data` folder next to the exe.
 - **Only some of it:** delete individual files in `Logs\` or `Reports\`, or `history.jsonl`. The app recreates what it needs.
 

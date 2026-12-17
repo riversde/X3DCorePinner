@@ -34,6 +34,9 @@ namespace X3DCorePinner
         public MainWindow()
         {
             InitializeComponent();
+            // Review v1.5 B1: validate pastes into the retention boxes before WPF keeps only the first line.
+            DataObject.AddPastingHandler(TxtLogRetention, RetentionBox_Pasting);
+            DataObject.AddPastingHandler(TxtHistoryRetention, RetentionBox_Pasting);
 
             SourceInitialized += (_, _) => NativeWindow.UseDarkTitleBar(this);
             Closing += MainWindow_Closing;
@@ -385,14 +388,35 @@ namespace X3DCorePinner
         /// disk (same rule as the language). Invalid input keeps the saved value. Nothing is deleted
         /// here: old logs go at the next start, old sessions when the next session is recorded.
         /// </summary>
+        private void RetentionBox_Pasting(object sender, DataObjectPastingEventArgs e)
+        {
+            var box = (TextBox)sender;
+            string? pasted = e.SourceDataObject.GetDataPresent(DataFormats.UnicodeText, true)
+                ? e.SourceDataObject.GetData(DataFormats.UnicodeText, true) as string
+                : null;
+            if (!AppConfig.IsAcceptableDaysPaste(box.Text, box.SelectionStart, box.SelectionLength, pasted))
+            {
+                e.CancelCommand();
+                Log.Warn($"Retention paste ignored: not a single plain number ({(box == TxtLogRetention ? "logs" : "session history")}).");
+            }
+        }
+
         private void TxtRetention_LostFocus(object sender, RoutedEventArgs e)
         {
+            if (_loadingSettings) return;
             bool isLog = ReferenceEquals(sender, TxtLogRetention);
             var box = isLog ? TxtLogRetention : TxtHistoryRetention;
             int current = isLog ? _app.Config.LogRetentionDays : _app.Config.SessionRetentionDays;
             bool ok = isLog
                 ? AppConfig.TryParseDays(box.Text, AppConfig.LogRetentionMin, AppConfig.LogRetentionMax, out int days)
                 : AppConfig.TryParseDays(box.Text, AppConfig.SessionRetentionMin, AppConfig.SessionRetentionMax, out days);
+            if (ok && days != current && !isLog && current == 0)
+            {
+                // Keep-all -> a finite period deletes older sessions at the next recorded session: confirm.
+                var answer = MessageBox.Show(this, Ui.L("Msg_History_Limit_Confirm", days), AppInfo.ProductName,
+                    MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+                if (answer != MessageBoxResult.OK) ok = false;
+            }
             if (ok && days != current)
             {
                 var updated = _app.Config.Clone();
@@ -755,7 +779,7 @@ namespace X3DCorePinner
             }
             bool wasRunning = _app.Engine.IsActive;
             int emergencyGen = _app.EmergencyGeneration;
-            _app.ExclusiveOperation = "A frame-analysis A/B run";
+            _app.ExclusiveOperation = "Op_Ab_Run";   // a string key; shown through Ui.L (F3)
             SetFaBusy(true);
             FaAbResults.Visibility = Visibility.Collapsed;
             var progress = new Progress<string>(s => FaProgress.Text = s);
@@ -1186,7 +1210,7 @@ namespace X3DCorePinner
             if (dlg.ShowDialog(this) != true) return;
             if (_app.ExclusiveOperation != null)
             {
-                MessageBox.Show(this, Ui.L("Notif_Exclusive_Running", _app.ExclusiveOperation), AppInfo.ProductName,
+                MessageBox.Show(this, Ui.L("Notif_Exclusive_Running", Ui.L(_app.ExclusiveOperation)), AppInfo.ProductName,
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }

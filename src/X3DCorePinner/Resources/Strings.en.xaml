@@ -383,4 +383,6 @@ While it runs, your background apps move to the frequency CCD.</sys:String>
     <sys:String x:Key="Pm_Err_Empty_Csv">The PresentMon CSV is empty.</sys:String>
     <sys:String x:Key="Pm_Err_No_Frame_Column">The PresentMon CSV has no frame-time column.</sys:String>
     <sys:String x:Key="Pm_Err_No_Frames">No frames were captured.</sys:String>
+    <sys:String x:Key="Op_Ab_Run">A frame-analysis A/B run</sys:String>
+    <sys:String x:Key="Msg_History_Limit_Confirm">Game-session history is set to keep everything. With a limit of {0} days, sessions older than that are deleted when the next game session is recorded. Continue?</sys:String>
 </ResourceDictionary>

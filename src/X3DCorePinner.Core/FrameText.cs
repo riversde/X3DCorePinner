@@ -44,8 +44,10 @@ public static class FrameText
         _ => EnBottleneckUnknown
     };
 
+    /// <summary>Code for the main present mode. Callers pass VerdictUnknown themselves when there was no mode column.</summary>
     public static string VerdictCodeFor(string? mainPresentMode) =>
-        string.IsNullOrEmpty(mainPresentMode) ? VerdictUnknown
+        mainPresentMode == null ? VerdictUnknown
+        : mainPresentMode.Length == 0 ? VerdictOther
         : mainPresentMode.Contains("Independent Flip", StringComparison.OrdinalIgnoreCase) ? VerdictFlip
         : mainPresentMode.Contains("Composed", StringComparison.OrdinalIgnoreCase) ? VerdictComposed
         : VerdictOther;
@@ -86,26 +88,35 @@ public static class FrameText
             VerdictFlip => CoreText.T("Fa_Verdict_Flip", "Good - frames go straight to the display (Independent Flip)."),
             VerdictComposed => CoreText.T("Fa_Verdict_Composed", "Composed by DWM - an overlay, HDR/MPO setting or window state is forcing desktop composition (adds latency, costs FPS)."),
             VerdictUnknown => CoreText.T("Fa_Verdict_Unknown", "Unknown"),
-            _ => string.IsNullOrEmpty(mainPresentMode) ? storedEnglish : mainPresentMode   // PresentMon's own mode name
+            VerdictOther => mainPresentMode,   // explicit code: PresentMon's own mode name, untranslated ("" when the cell was empty)
+            _ => storedEnglish                 // old text not recognized: show exactly as stored
         };
     }
 
-    private static readonly Regex PctRx = new(@"(\d+)%", RegexOptions.CultureInvariant);
+    // F1: only the exact v1.4 templates are recognized (signed numbers kept as stored); any other
+    // text is shown unchanged rather than rewritten into a standard diagnosis.
+    private static readonly (string Code, Regex Rx)[] LegacyBottlenecks =
+    {
+        (BottleneckGpu, Exact(EnGpu)), (BottleneckCpu, Exact(EnCpu)), (BottleneckBalanced, Exact(EnBalanced))
+    };
+
+    private static Regex Exact(string template) =>
+        new("^" + Regex.Escape(template).Replace(@"\{0}", @"(-?\d+)") + "$", RegexOptions.CultureInvariant);
 
     internal static (string Code, int? Pct) BottleneckFromEnglish(string? text)
     {
         string t = text ?? "";
-        int? pct = PctRx.Match(t) is { Success: true } m && int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int p) ? p : null;
-        if (t.StartsWith("GPU-bound", StringComparison.Ordinal) && pct != null) return (BottleneckGpu, pct);
-        if (t.StartsWith("CPU / engine-bound", StringComparison.Ordinal) && pct != null) return (BottleneckCpu, pct);
-        if (t.StartsWith("Balanced", StringComparison.Ordinal) && pct != null) return (BottleneckBalanced, pct);
         if (t == EnBottleneckUnknown) return (BottleneckUnknown, null);
+        foreach (var (code, rx) in LegacyBottlenecks)
+            if (rx.Match(t) is { Success: true } m && int.TryParse(m.Groups[1].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int p))
+                return (code, p);
         return ("", null);
     }
 
+    /// <summary>Old captures: exact templates only; "" means "not recognized, show as stored".</summary>
     internal static string VerdictFromEnglish(string? text) =>
         text == EnFlip ? VerdictFlip
         : text == EnComposed ? VerdictComposed
-        : text == EnVerdictUnknown || string.IsNullOrEmpty(text) ? VerdictUnknown
-        : VerdictOther;
+        : text == EnVerdictUnknown ? VerdictUnknown
+        : "";
 }

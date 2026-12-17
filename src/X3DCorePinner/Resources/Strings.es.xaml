@@ -379,4 +379,6 @@
     <sys:String x:Key="Pm_Err_Empty_Csv">El CSV de PresentMon está vacío.</sys:String>
     <sys:String x:Key="Pm_Err_No_Frame_Column">El CSV de PresentMon no tiene una columna de tiempo de fotograma.</sys:String>
     <sys:String x:Key="Pm_Err_No_Frames">No se capturó ningún fotograma.</sys:String>
+    <sys:String x:Key="Op_Ab_Run">Una comparación A/B del análisis de fotogramas</sys:String>
+    <sys:String x:Key="Msg_History_Limit_Confirm">El historial de sesiones de juego está configurado para conservar todo. Con un límite de {0} días, las sesiones más antiguas se borrarán cuando se registre la próxima sesión de juego. ¿Continuar?</sys:String>
 </ResourceDictionary>

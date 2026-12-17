@@ -1262,7 +1262,7 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
         // #30: every Ui.L("Key") used by the app exists in English.
         var uiKeys = Directory.EnumerateFiles(ui, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar))
-            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"Ui\.(?:L|En|Err)\(\s*""([A-Za-z0-9_]+)""|""(Ab_Chk_[A-Za-z0-9_]+)""").Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value))
+            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"Ui\.(?:L|En|Err)\(\s*""([A-Za-z0-9_]+)""|""((?:Ab_Chk|Op)_[A-Za-z0-9_]+)""").Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value))
             // #34: also Ui.En / Ui.Err keys and the A/B validation keys (returned as plain literals).
             .Distinct().ToList();
         var uiMissing = uiKeys.Where(k => !en.Contains(k)).ToList();
@@ -1384,6 +1384,40 @@ Check(FrameText.BottleneckDisplay(FrameText.BottleneckGpu, 97, "") == FrameText.
 Check(new[] { (FrameText.BottleneckGpu, (int?)93), (FrameText.BottleneckCpu, 40), (FrameText.BottleneckBalanced, 85), (FrameText.BottleneckUnknown, null) }
         .All(t => FrameText.BottleneckDisplay("", null, FrameText.BottleneckEnglish(t.Item1, t.Item2)) == FrameText.BottleneckDisplay(t.Item1, t.Item2, "")),
       "#34: stored English bottleneck texts map back to their codes");
+
+// Review v1.5 B1: pastes are judged before WPF's single-line filter drops everything after a line break.
+Check(!AppConfig.IsAcceptableDaysPaste("0", 0, 1, "1\r\n4") && !AppConfig.IsAcceptableDaysPaste("30", 0, 2, "0\r\n30")
+      && !AppConfig.IsAcceptableDaysPaste("0", 0, 1, "1\n4") && !AppConfig.IsAcceptableDaysPaste("0", 0, 1, "7\r\n")
+      && !AppConfig.IsAcceptableDaysPaste("0", 0, 1, "7\t") && !AppConfig.IsAcceptableDaysPaste("0", 0, 1, "")
+      && !AppConfig.IsAcceptableDaysPaste("0", 0, 1, null) && !AppConfig.IsAcceptableDaysPaste("30", 0, 2, "1 4")
+      && !AppConfig.IsAcceptableDaysPaste("30", 2, 0, "x"),
+      "B1: multi-line / control-character / non-numeric pastes are cancelled (1\\r\\n4, 0\\r\\n30, LF, trailing newline, tab, empty)");
+Check(AppConfig.IsAcceptableDaysPaste("0", 0, 1, "14") && AppConfig.IsAcceptableDaysPaste("3", 1, 0, "0") && AppConfig.IsAcceptableDaysPaste("", 0, 0, " 30 ")
+      && !AppConfig.IsAcceptableDaysPaste("3", 0, 0, "-") && AppConfig.IsAcceptableDaysPaste("14", 99, 99, "0")
+      // the pasted text alone is a valid number, but the resulting box text is not:
+      && !AppConfig.IsAcceptableDaysPaste("1", 1, 0, " 4") && !AppConfig.IsAcceptableDaysPaste("abc", 3, 0, "5") && !AppConfig.IsAcceptableDaysPaste("-", 1, 0, "7"),
+      "B1: a single plain number pastes normally; the whole prospective text is judged (3 + 0 -> 30, '-' + 3 rejected)");
+
+// Review v1.5 F1/F2/F3: exact legacy templates, empty mode cell parity, swap-chain column without rows.
+CoreText.Lookup = null;
+Check(FrameText.BottleneckDisplay("", null, "GPU-bound - GPU busy -10% of each frame. GPU settings / resolution / upscaler set the FPS.")
+          == "GPU-bound - GPU busy -10% of each frame. GPU settings / resolution / upscaler set the FPS."
+      && FrameText.BottleneckFromEnglish("GPU-bound - GPU busy -10% of each frame. GPU settings / resolution / upscaler set the FPS.") == (FrameText.BottleneckGpu, -10)
+      && FrameText.BottleneckFromEnglish("Balanced custom note 77% GPU") == ("", null)
+      && FrameText.VerdictDisplay("", "Mode A", "Keep this verdict") == "Keep this verdict",
+      "F1: old texts are recognized only by exact template (sign kept); anything else is shown as stored");
+{
+    string mc = Path.GetTempFileName();
+    var ml = new List<string> { "Application,SwapChainAddress,PresentMode,FrameTime" };
+    for (int i = 0; i < 20; i++) ml.Add("g.exe,0x1,,5.0");
+    File.WriteAllLines(mc, ml);
+    var me = PresentMonService.Analyze(mc);
+    Check(me.PresentVerdict == "" && me.VerdictCode == FrameText.VerdictOther, $"F2: an empty present-mode cell stores \"\" as v1.4 did ('{me.PresentVerdict}')");
+    File.WriteAllLines(mc, new[] { "Application,FrameTime,SwapChainAddress", "5" });
+    try { PresentMonService.Analyze(mc); Check(false, "F3: rows without the swap-chain column"); }
+    catch (UserMessageException ex) { Check(ex.Message == "No frames were captured.", "F3: rows without the swap-chain column give the bilingual 'no frames' error (" + ex.Message + ")"); }
+    catch (Exception ex) { Check(false, "F3: rows without the swap-chain column threw " + ex.GetType().Name + ": " + ex.Message); }
+}
 
 // #36: retention input - ASCII digits only, clamped; anything else keeps the saved value.
 {

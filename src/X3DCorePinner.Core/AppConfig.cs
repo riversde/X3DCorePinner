@@ -52,6 +52,24 @@ public sealed class AppConfig
     /// culture digits); the value is clamped to [min, max]. Returns false for anything else so
     /// the caller keeps the saved value - a typo must never become a short retention.
     /// </summary>
+    /// <summary>
+    /// #36 / review v1.5 B1: decide a paste into a "days" box BEFORE WPF filters it. A single-line
+    /// TextBox keeps only the first line of a multi-line paste, so "1\r\n4" would silently become
+    /// "1". A paste is accepted only when the pasted text has no line breaks or other control
+    /// characters and the full prospective box text (current text with the selection replaced)
+    /// is a plain number. Anything else is cancelled and the box keeps its value.
+    /// </summary>
+    public static bool IsAcceptableDaysPaste(string? current, int selectionStart, int selectionLength, string? pasted)
+    {
+        if (string.IsNullOrEmpty(pasted)) return false;
+        foreach (char c in pasted) if (char.IsControl(c)) return false;   // CR, LF, tab, NUL, ...
+        string cur = current ?? "";
+        int start = Math.Clamp(selectionStart, 0, cur.Length);
+        int len = Math.Clamp(selectionLength, 0, cur.Length - start);
+        string prospective = cur.Substring(0, start) + pasted + cur.Substring(start + len);
+        return TryParseDays(prospective, 0, int.MaxValue, out _);
+    }
+
     public static bool TryParseDays(string? text, int min, int max, out int days)
     {
         days = 0;

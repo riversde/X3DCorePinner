@@ -178,7 +178,7 @@ public static class PresentMonService
         }
 
         // Keep the swap chain with the most frames (the game's main window).
-        if (cSwap >= 0 && rows.Count > 0)
+        if (cSwap >= 0 && rows.Any(r => r.Length > cSwap))   // F3: no row with the column -> no filter (was: .First() threw)
         {
             string main = rows.Where(r => r.Length > cSwap)
                               .GroupBy(r => r[cSwap])
@@ -223,7 +223,8 @@ public static class PresentMonService
         string bottleneck = FrameText.BottleneckEnglish(bottleneckCode, gpuPct);
 
         string mainMode = modes.Count == 0 ? "" : modes[0].Item1;
-        string verdictCode = FrameText.VerdictCodeFor(modes.Count == 0 ? null : mainMode);
+        // No mode column -> Unknown; a column with an empty cell stays "other" with "" (v1.4 stored "").
+        string verdictCode = modes.Count == 0 ? FrameText.VerdictUnknown : FrameText.VerdictCodeFor(mainMode);
         string verdict = FrameText.VerdictEnglish(verdictCode, mainMode);
 
         return new FrameStats(
