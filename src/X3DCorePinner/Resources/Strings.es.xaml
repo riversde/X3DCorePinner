@@ -194,6 +194,9 @@
     <sys:String x:Key="Fa_Done_Json">Listo. {0:N0} frames analizados. CSV y JSON guardados en {1}</sys:String>
     <sys:String x:Key="Fa_Done_NoJson">Listo. {0:N0} frames analizados. CSV guardado en {1}; el resultado JSON no se pudo guardar (ver registro), así que no aparecerá en Capturas recientes.</sys:String>
     <sys:String x:Key="Fa_Failed">El análisis de frames falló: {0}</sys:String>
+    <sys:String x:Key="Fa_Stop">Detener</sys:String>
+    <sys:String x:Key="Fa_Stopping">Deteniendo la captura...</sys:String>
+    <sys:String x:Key="Fa_Stopped">Captura detenida. No se guardó ningún resultado.</sys:String>
     <sys:String x:Key="Fa_Not_Listed">{0} no está en tu lista de Juegos, así que la protección no se activaría para él. Agrégalo primero en la página Juegos.</sys:String>
     <sys:String xml:space="preserve" x:Key="Ab_Confirm">Comparación A/B para {0}:&#x0a;&#x0a;  A: protección pausada, captura de {1} s&#x0a;  B: protección activada, captura de {1} s&#x0a;&#x0a;En total unos {2} segundos. Vuelve al juego después de presionar Aceptar y juega el mismo tipo de escena en ambas capturas (mismo mapa y modo). Al final la protección queda como estaba.</sys:String>
     <sys:String x:Key="Ab_No_Ownership">La comparación A/B necesita control exclusivo de los cambios a las apps, y otro comando de X3D Core Pinner lo tiene ahora mismo. Vuelve a intentarlo en un momento.</sys:String>
@@ -223,6 +226,7 @@
     <sys:String x:Key="Ab_Done">Comparación A/B lista. Ambas capturas se guardaron en la carpeta de informes.</sys:String>
     <sys:String x:Key="Ab_Done_NoJson">Comparación A/B lista. Nota: al menos un resultado JSON no se pudo guardar (ver registro); los archivos CSV están en la carpeta de informes.</sys:String>
     <sys:String x:Key="Ab_Failed">La comparación A/B falló: {0}</sys:String>
+    <sys:String x:Key="Ab_Stopped">Prueba A/B detenida. No se hizo ninguna comparación.</sys:String>
     <sys:String x:Key="Ab_Summary">{0}: con protección, FPS promedio {1}, mínimo 1% {2}, mínimo 0.1% {3} (A {4:HH:mm}, B {5:HH:mm}). Modo de presentación: A {6} ({7}%), B {8} ({9}%).</sys:String>
     <sys:String xml:space="preserve" x:Key="Graph_Caption">{0:N0} frames  |  promedio {1:0.00} ms (línea discontinua)  |  peor {2:0.0} ms  |  escala 0-{3:0.0} ms</sys:String>
     <sys:String xml:space="preserve" x:Key="Graph_Clipped">  |  los picos más altos se recortan arriba</sys:String>

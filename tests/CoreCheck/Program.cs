@@ -1444,6 +1444,59 @@ Check(FrameText.BottleneckDisplay("", null, "GPU-bound - GPU busy -10% of each f
     Check(rc.LogRetentionDays == AppConfig.LogRetentionMin && rc.SessionRetentionDays == AppConfig.SessionRetentionMax, "#36: Normalize uses the same retention ranges");
 }
 
+// ===================== v1.5.1: #39 Frame analysis Stop (cancellable ProcessRunner / capture) =====================
+{
+    // A long-running child: ping on Windows (as PresentMon would run, hidden), sleep elsewhere.
+    string longExe = OperatingSystem.IsWindows() ? ProcessRunner.System32("ping.exe") : "/bin/sleep";
+    string longArgs = OperatingSystem.IsWindows() ? "-n 30 127.0.0.1" : "30";
+    string shortExe = OperatingSystem.IsWindows() ? ProcessRunner.System32("cmd.exe") : "/bin/echo";
+    string shortArgs = OperatingSystem.IsWindows() ? "/c echo stop39" : "stop39";
+
+    using (var pre = new CancellationTokenSource())
+    {
+        pre.Cancel();
+        var r = ProcessRunner.Run(longExe, longArgs, 60000, pre.Token);
+        Check(r.Cancelled && !r.TimedOut && r.Output.Contains("before start"), $"#39 pre-cancelled token: tool never started (cancelled={r.Cancelled}, timedOut={r.TimedOut})");
+    }
+
+    using (var cts = new CancellationTokenSource())
+    {
+        cts.CancelAfter(500);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = ProcessRunner.Run(longExe, longArgs, 60000, cts.Token);
+        sw.Stop();
+        Check(r.Cancelled && !r.TimedOut && sw.Elapsed < TimeSpan.FromSeconds(10),
+            $"#39 Stop kills a running tool at once: cancelled={r.Cancelled}, timedOut={r.TimedOut}, {sw.Elapsed.TotalSeconds:0.0} s (tool would run 30 s, timeout 60 s)");
+    }
+
+    using (var cts = new CancellationTokenSource())
+    {
+        var r = ProcessRunner.Run(shortExe, shortArgs, 15000, cts.Token);
+        Check(!r.Cancelled && !r.TimedOut && r.ExitCode == 0 && r.Output.Contains("stop39"), $"#39 token not cancelled: normal run unchanged (exit {r.ExitCode}, cancelled={r.Cancelled})");
+    }
+
+    using (var cts = new CancellationTokenSource())
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = ProcessRunner.Run(longExe, longArgs, 500, cts.Token);
+        sw.Stop();
+        Check(r.TimedOut && !r.Cancelled && sw.Elapsed < TimeSpan.FromSeconds(10), $"#39 timeout still works with a token: timedOut={r.TimedOut}, cancelled={r.Cancelled}");
+    }
+
+    var legacy = ProcessRunner.Run(shortExe, shortArgs);
+    Check(legacy.ExitCode == 0 && !legacy.Cancelled, "#39 old Run overload (no token) unchanged");
+
+    using (var pre = new CancellationTokenSource())
+    {
+        pre.Cancel();
+        bool threw = false;
+        try { await PresentMonService.CaptureAsync(longExe, "game39.exe", 10, null, pre.Token); }
+        catch (OperationCanceledException) { threw = true; }
+        catch (Exception ex) { Console.WriteLine("  unexpected: " + ex.GetType().Name); }
+        Check(threw, "#39 CaptureAsync with a stopped token throws OperationCanceledException before starting PresentMon");
+    }
+}
+
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
 return fails;
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (1.5.1)
+Stop button for Frame analysis.
+
+- **New: stop a running capture (#39).** While a Frame analysis capture or an A/B test runs, the *Start capture* button turns into *Stop*. Stopping ends PresentMon right away (instead of waiting for the full capture time), stops its trace session, and saves no result. Stopping an A/B test makes no comparison and puts protection back exactly as it was before the test; a capture A that had already finished stays in Recent captures as a normal capture. A PresentMon download in progress can be stopped too, and no partial download is kept. Exiting the app during a capture stops it the same way, so no PresentMon is left running.
+
 ## 1.5.0 - 2026-12-17
 Frame analysis in Spanish, retention settings.
 
