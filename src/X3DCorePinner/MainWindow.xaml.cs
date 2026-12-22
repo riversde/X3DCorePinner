@@ -29,6 +29,7 @@ namespace X3DCorePinner
         private bool _closeHintShown;
         private int _tickCount;
         private bool _faBusy;
+        private CancellationTokenSource? _faCts;   // #39: set while a capture or A/B test runs
         private IReadOnlyList<double>? _faFrameTimes;
 
         public MainWindow()
@@ -685,18 +686,43 @@ namespace X3DCorePinner
         private void SetFaBusy(bool busy)
         {
             _faBusy = busy;
-            BtnFaCapture.IsEnabled = !busy;
+            // #39: while busy the Capture button is the Stop button (same position, one click).
+            BtnFaCapture.IsEnabled = true;
+            BtnFaCapture.SetResourceReference(ContentControl.ContentProperty, busy ? "Fa_Stop" : "Start_capture");
             BtnFaAb.IsEnabled = !busy && _app.Engine.State != EngineState.Unsupported;
+        }
+
+        /// <summary>#39: Stop button. Kills PresentMon at once; the running flow ends with "stopped".</summary>
+        private void RequestFaStop()
+        {
+            var cts = _faCts;
+            if (cts == null || cts.IsCancellationRequested) return;
+            Log.Info("Frame analysis: stop requested by the user.");
+            BtnFaCapture.IsEnabled = false;   // re-enabled by SetFaBusy(false) when the flow has ended
+            FaProgress.Text = Ui.L("Fa_Stopping");
+            try { cts.Cancel(); } catch (Exception ex) { Log.Warn($"Frame analysis stop: {ex.Message}"); }
+        }
+
+        /// <summary>Called when the app exits: stop a running capture so no PresentMon is left behind.</summary>
+        public void CancelFrameAnalysis()
+        {
+            try { _faCts?.Cancel(); } catch { }
         }
 
         /// <summary>One PresentMon capture + analysis; the result is saved as JSON next to the CSV.</summary>
         private async Task<(FrameStats Stats, FrameResult Result, string Csv, string? Json)> CaptureOnceAsync(
-            string game, int seconds, string label, bool? protectionOn, IProgress<string> progress, Func<string?>? validate = null)
+            string game, int seconds, string label, bool? protectionOn, IProgress<string> progress, CancellationToken ct, Func<string?>? validate = null)
         {
-            string pm = await PresentMonService.EnsureAsync(progress, CancellationToken.None);
-            string csv = await PresentMonService.CaptureAsync(pm, game, seconds, progress, CancellationToken.None);
+            string pm = await PresentMonService.EnsureAsync(progress, ct);
+            string csv = await PresentMonService.CaptureAsync(pm, game, seconds, progress, ct);
             progress.Report(Ui.L("Fa_Analyzing"));
             var stats = await Task.Run(() => PresentMonService.Analyze(csv));
+            if (ct.IsCancellationRequested)
+            {
+                // Stopped while analysing (#39): no result, no files.
+                try { File.Delete(csv); } catch { }
+                throw new OperationCanceledException(ct);
+            }
             // Check the conditions BEFORE publishing a labelled result.
             // validate returns a string key (#34: English in the log, UI language on screen).
             if (validate?.Invoke() is string invalidKey)
@@ -719,20 +745,29 @@ namespace X3DCorePinner
 
         private async void BtnFaCapture_Click(object sender, RoutedEventArgs e)
         {
-            if (_faBusy) return;
+            if (_faBusy) { RequestFaStop(); return; }
             if (!TryGetCaptureInputs(out string game, out int seconds)) return;
 
+            var cts = new CancellationTokenSource();
+            _faCts = cts;
+            var started = DateTime.UtcNow;
             SetFaBusy(true);
-            var progress = new Progress<string>(s => FaProgress.Text = s);
+            // Progress lines that arrive after Stop must not overwrite "Stopping...".
+            var progress = new Progress<string>(s => { if (!cts.IsCancellationRequested) FaProgress.Text = s; });
             try
             {
                 bool? on = CurrentProtectionOn();
                 string label = on switch { true => "Protection on", false => "Protection off", _ => "Capture" };
-                var (stats, _, csv, json) = await CaptureOnceAsync(game, seconds, label, on, progress);
+                var (stats, _, csv, json) = await CaptureOnceAsync(game, seconds, label, on, progress, cts.Token);
                 ShowFrameStats(stats);
                 FaProgress.Text = json != null
                     ? Ui.L("Fa_Done_Json", stats.Frames, csv)
                     : Ui.L("Fa_Done_NoJson", stats.Frames, csv);
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                FaProgress.Text = Ui.L("Fa_Stopped");
+                Log.Info($"Frame analysis stopped by the user after {(DateTime.UtcNow - started).TotalSeconds:0} s ({game}); no result saved.");
             }
             catch (Exception ex)
             {
@@ -741,6 +776,8 @@ namespace X3DCorePinner
             }
             finally
             {
+                _faCts = null;
+                cts.Dispose();
                 SetFaBusy(false);
                 RefreshFaHistory();
             }
@@ -780,11 +817,15 @@ namespace X3DCorePinner
             bool wasRunning = _app.Engine.IsActive;
             int emergencyGen = _app.EmergencyGeneration;
             _app.ExclusiveOperation = "Op_Ab_Run";   // a string key; shown through Ui.L (F3)
+            var cts = new CancellationTokenSource();
+            _faCts = cts;
+            var ct = cts.Token;
+            var started = DateTime.UtcNow;
             SetFaBusy(true);
             FaAbResults.Visibility = Visibility.Collapsed;
-            var progress = new Progress<string>(s => FaProgress.Text = s);
-            var stepA = new Progress<string>(s => FaProgress.Text = Ui.L("Ab_Step_A", s));
-            var stepB = new Progress<string>(s => FaProgress.Text = Ui.L("Ab_Step_B", s));
+            var stepA = new Progress<string>(s => { if (!ct.IsCancellationRequested) FaProgress.Text = Ui.L("Ab_Step_A", s); });
+            var stepB = new Progress<string>(s => { if (!ct.IsCancellationRequested) FaProgress.Text = Ui.L("Ab_Step_B", s); });
+            string phase = "A";
             try
             {
                 // ---- A: protection off
@@ -793,7 +834,7 @@ namespace X3DCorePinner
                     FaProgress.Text = Ui.L("Ab_Pausing_A");
                     bool stopped = await Task.Run(() => _app.Engine.Stop());
                     if (!stopped) throw Ui.Err("Ab_Err_NoPause");
-                    await Task.Delay(TimeSpan.FromSeconds(3));
+                    await Task.Delay(TimeSpan.FromSeconds(3), ct);
                 }
                 if (_app.Engine.PendingRestoreCount > 0 || _app.Engine.HasUnresolvedJournal)
                     throw Ui.Err("Ab_Err_Pending");
@@ -801,17 +842,19 @@ namespace X3DCorePinner
                     _app.Engine.IsRunning || _app.Engine.IsActive ? "Ab_Chk_A_On"
                     : _app.EmergencyGeneration != emergencyGen ? "Ab_Chk_Emergency"
                     : null;
-                var a = await CaptureOnceAsync(game, seconds, "A: protection off", false, stepA, CheckA);
+                var a = await CaptureOnceAsync(game, seconds, "A: protection off", false, stepA, ct, CheckA);
 
                 // ---- B: protection on
+                phase = "B";
+                ct.ThrowIfCancellationRequested();
                 FaProgress.Text = Ui.L("Ab_Starting_B");
                 if (!_app.Engine.IsRunning) _app.Engine.Start();
                 var deadline = DateTime.UtcNow.AddSeconds(25);
                 while (_app.Engine.State != EngineState.Protecting && DateTime.UtcNow < deadline)
-                    await Task.Delay(500);
+                    await Task.Delay(500, ct);
                 if (_app.Engine.State != EngineState.Protecting)
                     throw Ui.Err("Ab_Err_NoStart", game);
-                await Task.Delay(TimeSpan.FromSeconds(5)); // let pinned apps settle on the frequency CCD
+                await Task.Delay(TimeSpan.FromSeconds(5), ct); // let pinned apps settle on the frequency CCD
                 DateTime sessionB = _app.Engine.SessionStart;
                 string? CheckB() =>
                     _app.Engine.State != EngineState.Protecting ? "Ab_Chk_B_Stopped"
@@ -819,12 +862,18 @@ namespace X3DCorePinner
                         ? "Ab_Chk_B_Changed"
                     : _app.EmergencyGeneration != emergencyGen ? "Ab_Chk_B_Emergency"
                     : null;
-                var b = await CaptureOnceAsync(game, seconds, "B: protection on", true, stepB, CheckB);
+                var b = await CaptureOnceAsync(game, seconds, "B: protection on", true, stepB, ct, CheckB);
                 ShowFrameStats(b.Stats);
                 ShowComparison(a.Result, b.Result);
                 FaProgress.Text = a.Json != null && b.Json != null
                     ? Ui.L("Ab_Done")
                     : Ui.L("Ab_Done_NoJson");
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                // #39: no comparison. A capture A that already finished stays in Recent captures as a normal capture.
+                FaProgress.Text = Ui.L("Ab_Stopped");
+                Log.Info($"A/B comparison stopped by the user in phase {phase} after {(DateTime.UtcNow - started).TotalSeconds:0} s ({game}); no comparison made.");
             }
             catch (Exception ex)
             {
@@ -836,7 +885,9 @@ namespace X3DCorePinner
                 // Put protection back exactly as the user had it.
                 // restoreProblem is English (log); restoreProblemUi is the same in the UI language (#30).
                 string? restoreProblem = null, restoreProblemUi = null;
-                try
+                // The app is exiting (it cancelled this run and is restoring everything itself):
+                // never turn protection back on behind its back.
+                if (!_app.IsExiting) try
                 {
                     // IsActive = the user's intended state (a start queued behind a slow pause counts as on).
                     if (wasRunning && !_app.Engine.IsActive) _app.Engine.Start();
@@ -863,6 +914,8 @@ namespace X3DCorePinner
                     FaProgress.Text += "  " + Ui.L("Ab_Restore_Warning", restoreProblemUi ?? restoreProblem);
                 }
                 _app.ExclusiveOperation = null;
+                _faCts = null;
+                cts.Dispose();
                 SetFaBusy(false);
                 RefreshAll();
                 RefreshFaHistory();

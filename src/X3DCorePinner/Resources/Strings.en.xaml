@@ -198,6 +198,9 @@ While it runs, your background apps move to the frequency CCD.</sys:String>
     <sys:String x:Key="Fa_Done_Json">Done. {0:N0} frames analyzed. CSV and JSON saved to {1}</sys:String>
     <sys:String x:Key="Fa_Done_NoJson">Done. {0:N0} frames analyzed. CSV saved to {1}; the JSON result could not be saved (see log), so it will not appear in Recent captures.</sys:String>
     <sys:String x:Key="Fa_Failed">Frame analysis failed: {0}</sys:String>
+    <sys:String x:Key="Fa_Stop">Stop</sys:String>
+    <sys:String x:Key="Fa_Stopping">Stopping the capture...</sys:String>
+    <sys:String x:Key="Fa_Stopped">Capture stopped. No result was saved.</sys:String>
     <sys:String x:Key="Fa_Not_Listed">{0} is not in your Games list, so protection would not start for it. Add it on the Games page first.</sys:String>
     <sys:String xml:space="preserve" x:Key="Ab_Confirm">A/B comparison for {0}:&#x0a;&#x0a;  A: protection paused, {1} s capture&#x0a;  B: protection on, {1} s capture&#x0a;&#x0a;Total about {2} seconds. Go back to the game after pressing OK and play the same kind of scene for both captures (same map and mode). Protection is put back the way it was at the end.</sys:String>
     <sys:String x:Key="Ab_No_Ownership">A/B comparison needs exclusive control of app changes, and another X3D Core Pinner command holds it right now. Try again in a moment.</sys:String>
@@ -227,6 +230,7 @@ While it runs, your background apps move to the frequency CCD.</sys:String>
     <sys:String x:Key="Ab_Done">A/B comparison done. Both captures are saved in the reports folder.</sys:String>
     <sys:String x:Key="Ab_Done_NoJson">A/B comparison done. Note: at least one JSON result could not be saved (see log); the CSV files are in the reports folder.</sys:String>
     <sys:String x:Key="Ab_Failed">A/B comparison failed: {0}</sys:String>
+    <sys:String x:Key="Ab_Stopped">A/B test stopped. No comparison was made.</sys:String>
     <sys:String x:Key="Ab_Summary">{0}: with protection on, average FPS {1}, 1% low {2}, 0.1% low {3} (A {4:HH:mm}, B {5:HH:mm}). Present mode: A {6} ({7}%), B {8} ({9}%).</sys:String>
     <sys:String xml:space="preserve" x:Key="Graph_Caption">{0:N0} frames  |  average {1:0.00} ms (dashed)  |  worst {2:0.0} ms  |  scale 0-{3:0.0} ms</sys:String>
     <sys:String xml:space="preserve" x:Key="Graph_Clipped">  |  taller spikes are clipped at the top</sys:String>

@@ -613,6 +613,7 @@ namespace X3DCorePinner
             if (_exiting) return;
             _exiting = true;
             Log.Info("Exiting - restoring all pinned processes.");
+            try { _window?.CancelFrameAnalysis(); } catch { }   // #39: no PresentMon left running
             try { Engine?.Stop(); } catch (Exception ex) { Log.Error($"Stop failed: {ex.Message}"); }
             try { DriverHealth?.Dispose(); } catch { }
             try { _window?.Close(); } catch { }
@@ -622,6 +623,7 @@ namespace X3DCorePinner
         protected override void OnExit(ExitEventArgs e)
         {
             if (_smoke) e.ApplicationExitCode = _smokeFailed ? 3 : _smokeExitCode;
+            try { _window?.CancelFrameAnalysis(); } catch { }
             try { Engine?.Stop(); } catch { }
             try { DriverHealth?.Dispose(); } catch { }
             try { Tray?.Dispose(); } catch { }
