@@ -65,8 +65,28 @@
         <Setter Property="Margin" Value="0,0,0,14" />
     </Style>
 
+    <!-- ============================================================ keyboard focus -->
+    <!-- Visible keyboard-focus ring (the system's dotted one is invisible on the dark theme). -->
+    <Style x:Key="FocusRing">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Rectangle Margin="-2" RadiusX="6" RadiusY="6" StrokeThickness="2"
+                               Stroke="{StaticResource AccentBrush}" SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="CheckBox">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+    </Style>
+    <Style TargetType="ComboBox">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+    </Style>
+
     <!-- ============================================================ buttons -->
     <Style TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
         <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
         <Setter Property="Background" Value="{StaticResource CardHoverBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
@@ -110,8 +130,41 @@
         <Setter Property="BorderBrush" Value="#7F1D1D" />
     </Style>
 
+    <!-- Buy Me a Coffee pill in the header: the brand's yellow with its dark text. -->
+    <Style x:Key="DonateButton" TargetType="Button">
+        <Setter Property="Foreground" Value="#0D0C22" />
+        <Setter Property="Background" Value="#FFDD00" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Padding" Value="8,5,12,5" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="14"
+                            BorderThickness="2" BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#FFE433" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.85" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ============================================================ toggle switch -->
     <Style x:Key="Switch" TargetType="CheckBox">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
         <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
         <Setter Property="Margin" Value="0,6" />
         <Setter Property="Cursor" Value="Hand" />
@@ -169,6 +222,7 @@
     </Style>
 
     <Style TargetType="ListBoxItem">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
         <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
         <Setter Property="Padding" Value="10,5" />
         <Setter Property="Template">
@@ -258,7 +312,11 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
-                            <StackPanel IsItemsHost="True" Margin="10,14,10,10" />
+                            <!-- One Tab stop for the whole nav; Up/Down move between pages (Tab then
+                                 continues into the page instead of cycling through every nav item). -->
+                            <StackPanel IsItemsHost="True" Margin="10,14,10,10"
+                                        KeyboardNavigation.TabNavigation="Once"
+                                        KeyboardNavigation.DirectionalNavigation="Cycle" />
                         </Border>
                         <ContentPresenter Grid.Column="1" ContentSource="SelectedContent" Margin="24,18,24,12" />
                     </Grid>
@@ -268,6 +326,7 @@
     </Style>
 
     <Style x:Key="NavItem" TargetType="TabItem">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
         <Setter Property="Foreground" Value="{StaticResource SubTextBrush}" />
         <Setter Property="FontSize" Value="14" />
         <Setter Property="Cursor" Value="Hand" />

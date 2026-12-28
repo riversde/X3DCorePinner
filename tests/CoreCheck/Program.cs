@@ -1224,6 +1224,98 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
       "V-gen: an event admitted in game A never writes in game B's session");
 
 
+// Buy Me a Coffee: the elevated app opens only its own fixed pages, through the running desktop shell (Services/DesktopShell).
+// Source checks below cover wiring only; the COM handoff (browser Elevated = No) and keyboard traversal are manual Windows tests.
+{
+    Check(X3DCorePinner.Core.ExternalLinks.IsAllowed(AppInfo.DonateUrl), "Links: donate page allowed");
+    Check(X3DCorePinner.Core.ExternalLinks.IsAllowed(AppInfo.RepoUrl), "Links: repository page allowed");
+    Check(AppInfo.DonateUrl == "https://buymeacoffee.com/riversde", "Links: donate address is the official page");
+    string[] rejected =
+    {
+        "https://buymeacoffee.com/riversde/", "https://buymeacoffee.com/Riversde", "HTTPS://buymeacoffee.com/riversde",
+        "http://buymeacoffee.com/riversde", "https://buymeacoffee.com:444/riversde", "https://user@buymeacoffee.com/riversde",
+        "https://buymeacoffee.com/riversde?x=1", "https://buymeacoffee.com/riversde.evil.example", "https://buymeacoffee.com/other",
+        "https://evil.example/https://buymeacoffee.com/riversde", " https://buymeacoffee.com/riversde", "https://github.com/riversde/X3DCorePinner/",
+        "file:///C:/Windows/System32/cmd.exe", "javascript:alert(1)", "C:\\Windows\\System32\\cmd.exe", "", null!
+    };
+    var wronglyAllowed = rejected.Where(X3DCorePinner.Core.ExternalLinks.IsAllowed).ToList();
+    Check(wronglyAllowed.Count == 0, "Links: look-alikes, other schemes/ports/case, paths and programs refused"
+          + (wronglyAllowed.Count > 0 ? " (" + string.Join(", ", wronglyAllowed) + ")" : ""));
+
+    string? root = AppContext.BaseDirectory;
+    while (root != null && !File.Exists(Path.Combine(root, "X3DCorePinner.sln"))) root = Path.GetDirectoryName(root);
+    if (root == null) Console.WriteLine("SKIP  Donate UI wiring check (source tree not found)");
+    else
+    {
+        string ui = Path.Combine(root, "src", "X3DCorePinner");
+        string mw = File.ReadAllText(Path.Combine(ui, "MainWindow.xaml"));
+        string mwCs = File.ReadAllText(Path.Combine(ui, "MainWindow.xaml.cs"));
+        string tray = File.ReadAllText(Path.Combine(ui, "Services", "TrayService.cs"));
+        string browser = File.ReadAllText(Path.Combine(ui, "Services", "Browser.cs"));
+        string proj = File.ReadAllText(Path.Combine(ui, "X3DCorePinner.csproj"));
+        var cup = Path.Combine(ui, "Assets", "bmc-cup.png");
+        byte[] png = File.Exists(cup) ? File.ReadAllBytes(cup) : Array.Empty<byte>();
+        Check(png.Length > 24 && png[0] == 0x89 && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G'
+              && proj.Contains("<Resource Include=\"Assets\\bmc-cup.png\" />"), "Donate: cup image is a PNG compiled in as a WPF resource");
+        // Header pill: on the main screen (header row, not a tab), wired to the donate handler.
+        int header = mw.IndexOf("<!-- ======================================================== header -->", StringComparison.Ordinal);
+        int body = mw.IndexOf("<!-- ======================================================== body -->", StringComparison.Ordinal);
+        int pill = mw.IndexOf("x:Name=\"BtnDonate\"", StringComparison.Ordinal);
+        Check(header >= 0 && pill > header && pill < body && mw.Contains("Click=\"BtnDonate_Click\"")
+              && mw.Contains("Style=\"{StaticResource DonateButton}\""), "Donate: header pill on the main screen, wired to BtnDonate_Click");
+        Check(mwCs.Contains("BtnDonate_Click(object sender, RoutedEventArgs e) => Browser.OpenDonatePage();")
+              && mw.Contains("RequestNavigate=\"DonateLink_RequestNavigate\"")
+              && System.Text.RegularExpressions.Regex.IsMatch(mwCs, @"DonateLink_RequestNavigate\([^)]*\)\s*\{\s*Browser\.OpenDonatePage\(\);"),
+              "Donate: About link and header pill both call Browser.OpenDonatePage");
+        Check(tray.Contains("Ui.L(\"Donate_Menu\")") && tray.Contains("Browser.OpenDonatePage()")
+              && tray.IndexOf("menu.Items.Add(donate);", StringComparison.Ordinal) < tray.IndexOf("menu.Items.Add(exit);", StringComparison.Ordinal)
+              && tray.Contains("menu.Items.Add(donate);"), "Donate: tray item just above Exit");
+        // v1.5.1 live test: "explorer.exe <url>" from the elevated app gave an ELEVATED browser. Links now go only
+        // through the running desktop shell (IShellDispatch2.ShellExecute); on failure the address is copied, never launched here.
+        string shell = File.ReadAllText(Path.Combine(ui, "Services", "DesktopShell.cs"));
+        int allow = browser.IndexOf("if (!ExternalLinks.IsAllowed(url))", StringComparison.Ordinal);
+        int hand = browser.IndexOf("if (DesktopShell.ShellExecuteAsDesktopUser(url)) return true;", StringComparison.Ordinal);
+        Check(allow >= 0 && hand > allow && !browser.Contains("Process.Start") && !browser.Contains("ProcessStartInfo")
+              && browser.Contains("Clipboard.SetText(url)"),
+              "Links: Browser.Open = allowlist, then desktop-shell handoff; no launch from the elevated app (clipboard fallback)");
+        Check(shell.Contains("SWC_DESKTOP = 8") && shell.Contains("SID_STopLevelBrowser") && shell.Contains("\"ShellExecute\"")
+              && shell.Contains("QueryActiveShellView") && shell.Contains("GetItemObject(SVGIO_BACKGROUND")
+              && !shell.Contains("Process.Start"), "Links: DesktopShell opens through the desktop's IShellDispatch2 (Explorer's process)");
+        // Keyboard (v1.5.1 live test step 8): nav = one Tab stop, visible focus ring on themed controls.
+        string theme = File.ReadAllText(Path.Combine(ui, "Themes", "Dark.xaml"));
+        Check(theme.Contains("IsItemsHost=\"True\"") && theme.Contains("KeyboardNavigation.TabNavigation=\"Once\"")
+              && System.Text.RegularExpressions.Regex.Matches(theme, "Property=\"FocusVisualStyle\" Value=\"\\{StaticResource FocusRing\\}\"").Count >= 6,
+              "Keyboard: nav is one Tab stop and themed controls show the focus ring");
+        Check(mwCs.Contains("Browser.Open(e.Uri.AbsoluteUri);") && !mwCs.Contains("ProcessStartInfo(ExplorerPath, e.Uri"),
+              "Links: About repository link goes through Browser.Open");
+        // Review D-02: never a bare explorer.exe (empty Windows folder) for the folder buttons (links no longer use explorer.exe).
+        Check(browser.Contains("Path.IsPathFullyQualified(path)")
+              && mwCs.Contains("if (!Browser.ExplorerPathIsSafe(explorer))") && !mwCs.Contains("private static string ExplorerPath"),
+              "Folders: Open logs / Open data folder need a fully qualified explorer.exe path");
+        // Review S-05: an analysis error after Stop is a stop (CSV deleted), not a failure.
+        Check(System.Text.RegularExpressions.Regex.IsMatch(mwCs,
+              @"PresentMonService\.Analyze\(csv\)\);\s*\}\s*catch \(Exception\) when \(ct\.IsCancellationRequested\)\s*\{[^{]*\{ File\.Delete\(csv\); \} catch \{ \}\s*throw new OperationCanceledException\(ct\);"),
+              "Frame analysis: analysis error after Stop is treated as a stop and deletes the CSV");
+        // Review S-03: the last cancellation check and the move run inside the .part cleanup scope.
+        string pms = File.ReadAllText(Path.Combine(root, "src", "X3DCorePinner.Core", "PresentMonService.cs"));
+        Check(System.Text.RegularExpressions.Regex.IsMatch(pms,
+              @"CopyToAsync\(fs, ct\)[^;]*;\s*\}\s*(//[^\n]*\n\s*)*ct\.ThrowIfCancellationRequested\(\);\s*File\.Move\(tmp, dest, overwrite: true\);\s*\}\s*catch\s*\{[^}]*File\.Delete\(tmp\)"),
+              "PresentMon download: stop or failed move after the copy still deletes the .part file");
+        Check(pms.Contains("if (result.Started)") && pms.Contains("StopSession(presentMonExe)"),
+              "PresentMon capture: trace session is stopped only if PresentMon was actually started");
+    }
+}
+
+// Review S-01: a run stopped before launch reports Started=false, so no session cleanup runs for it.
+{
+    using var pre = new CancellationTokenSource();
+    pre.Cancel();
+    var r = ProcessRunner.Run("/nonexistent/should-never-start", "", 1000, pre.Token);
+    Check(r.Cancelled && !r.Started, "ProcessRunner: cancelled before start -> Cancelled, not Started");
+    var missing = ProcessRunner.Run("/nonexistent/should-never-start", "", 1000, CancellationToken.None);
+    Check(!missing.Started && !missing.Cancelled, "ProcessRunner: launch failure -> not Started");
+}
+
 // UI resources: string keys must never shadow theme keys (styles, brushes). A string merged into
 // Application.Resources under a Style's key makes {StaticResource X} resolve to the string and the
 // window fails to load ("Set property ... Style threw an exception", 1.3.0 test build).
@@ -1442,6 +1534,59 @@ Check(FrameText.BottleneckDisplay("", null, "GPU-bound - GPU busy -10% of each f
     var rc = new AppConfig { LogRetentionDays = 0, SessionRetentionDays = 500 };
     rc.Normalize();
     Check(rc.LogRetentionDays == AppConfig.LogRetentionMin && rc.SessionRetentionDays == AppConfig.SessionRetentionMax, "#36: Normalize uses the same retention ranges");
+}
+
+// ===================== v1.5.1: #39 Frame analysis Stop (cancellable ProcessRunner / capture) =====================
+{
+    // A long-running child: ping on Windows (as PresentMon would run, hidden), sleep elsewhere.
+    string longExe = OperatingSystem.IsWindows() ? ProcessRunner.System32("ping.exe") : "/bin/sleep";
+    string longArgs = OperatingSystem.IsWindows() ? "-n 30 127.0.0.1" : "30";
+    string shortExe = OperatingSystem.IsWindows() ? ProcessRunner.System32("cmd.exe") : "/bin/echo";
+    string shortArgs = OperatingSystem.IsWindows() ? "/c echo stop39" : "stop39";
+
+    using (var pre = new CancellationTokenSource())
+    {
+        pre.Cancel();
+        var r = ProcessRunner.Run(longExe, longArgs, 60000, pre.Token);
+        Check(r.Cancelled && !r.TimedOut && r.Output.Contains("before start"), $"#39 pre-cancelled token: tool never started (cancelled={r.Cancelled}, timedOut={r.TimedOut})");
+    }
+
+    using (var cts = new CancellationTokenSource())
+    {
+        cts.CancelAfter(500);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = ProcessRunner.Run(longExe, longArgs, 60000, cts.Token);
+        sw.Stop();
+        Check(r.Cancelled && !r.TimedOut && sw.Elapsed < TimeSpan.FromSeconds(10),
+            $"#39 Stop kills a running tool at once: cancelled={r.Cancelled}, timedOut={r.TimedOut}, {sw.Elapsed.TotalSeconds:0.0} s (tool would run 30 s, timeout 60 s)");
+    }
+
+    using (var cts = new CancellationTokenSource())
+    {
+        var r = ProcessRunner.Run(shortExe, shortArgs, 15000, cts.Token);
+        Check(!r.Cancelled && !r.TimedOut && r.ExitCode == 0 && r.Output.Contains("stop39"), $"#39 token not cancelled: normal run unchanged (exit {r.ExitCode}, cancelled={r.Cancelled})");
+    }
+
+    using (var cts = new CancellationTokenSource())
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = ProcessRunner.Run(longExe, longArgs, 500, cts.Token);
+        sw.Stop();
+        Check(r.TimedOut && !r.Cancelled && sw.Elapsed < TimeSpan.FromSeconds(10), $"#39 timeout still works with a token: timedOut={r.TimedOut}, cancelled={r.Cancelled}");
+    }
+
+    var legacy = ProcessRunner.Run(shortExe, shortArgs);
+    Check(legacy.ExitCode == 0 && !legacy.Cancelled, "#39 old Run overload (no token) unchanged");
+
+    using (var pre = new CancellationTokenSource())
+    {
+        pre.Cancel();
+        bool threw = false;
+        try { await PresentMonService.CaptureAsync(longExe, "game39.exe", 10, null, pre.Token); }
+        catch (OperationCanceledException) { threw = true; }
+        catch (Exception ex) { Console.WriteLine("  unexpected: " + ex.GetType().Name); }
+        Check(threw, "#39 CaptureAsync with a stopped token throws OperationCanceledException before starting PresentMon");
+    }
 }
 
 Console.WriteLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");

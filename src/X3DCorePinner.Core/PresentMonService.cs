@@ -104,12 +104,24 @@ public static class PresentMonService
                 progress?.Report(CoreText.T("Pm_Downloading", "Downloading {0}...", name));
                 string dest = Path.Combine(ToolDir, name);
                 string tmp = dest + ".part";
-                await using (var src = await http.GetStreamAsync(url, ct).ConfigureAwait(false))
-                await using (var fs = File.Create(tmp))
+                try
                 {
-                    await src.CopyToAsync(fs, ct).ConfigureAwait(false);
+                    await using (var src = await http.GetStreamAsync(url, ct).ConfigureAwait(false))
+                    await using (var fs = File.Create(tmp))
+                    {
+                        await src.CopyToAsync(fs, ct).ConfigureAwait(false);
+                    }
+                    // Inside the cleanup scope (review S-03): a stop right after the copy, or a failed
+                    // move, must not leave the .part file behind either.
+                    ct.ThrowIfCancellationRequested();
+                    File.Move(tmp, dest, overwrite: true);
                 }
-                File.Move(tmp, dest, overwrite: true);
+                catch
+                {
+                    // Stopped (#39) or failed: never leave a partial download behind.
+                    try { File.Delete(tmp); } catch { }
+                    throw;
+                }
                 string hash = SecureFolder.Sha256Of(dest);
                 File.WriteAllText(PinFile, $"{name}|{hash}");
                 Log.Ok($"PresentMon downloaded over HTTPS from github.com/GameTechDev: {dest} (SHA-256 {hash})");
@@ -120,8 +132,13 @@ public static class PresentMonService
     }
 
     /// <summary>Capture <paramref name="processExe"/> for N seconds into a CSV. Returns the CSV path.</summary>
+    /// <remarks>
+    /// #39: cancelling <paramref name="ct"/> kills PresentMon right away, stops its ETW session
+    /// (best effort), deletes the partial CSV and throws <see cref="OperationCanceledException"/>.
+    /// </remarks>
     public static async Task<string> CaptureAsync(string presentMonExe, string processExe, int seconds, IProgress<string>? progress, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(AppInfo.ReportsDir);
         string csv = Path.Combine(AppInfo.ReportsDir, $"PresentMon_{Path.GetFileNameWithoutExtension(processExe)}_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
 
@@ -134,11 +151,32 @@ public static class PresentMonService
         foreach (var args in argSets)
         {
             progress?.Report(CoreText.T("Pm_Capturing", "Capturing {0} for {1} s - go back to the game and play...", processExe, seconds));
-            var result = await Task.Run(() => ProcessRunner.Run(presentMonExe, args, (seconds + 30) * 1000), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var result = await Task.Run(() => ProcessRunner.Run(presentMonExe, args, (seconds + 30) * 1000, ct)).ConfigureAwait(false);
+            if (result.Cancelled || ct.IsCancellationRequested)
+            {
+                // Only a PresentMon we actually started can have left a trace session (review S-01):
+                // stopped before launch -> leave the session alone (it may be another tool's).
+                if (result.Started)
+                    await Task.Run(() => StopSession(presentMonExe)).ConfigureAwait(false);
+                try { File.Delete(csv); } catch { }
+                throw new OperationCanceledException(ct);
+            }
             if (File.Exists(csv)) return csv;
             Log.Warn($"PresentMon attempt produced no CSV (exit {result.ExitCode}): {Trim(result.Output, 300)}");
         }
         throw new UserMessageException("Pm_Err_No_Data", "PresentMon produced no data. Is the game running and rendering? See the log for details.");
+    }
+
+    /// <summary>
+    /// A killed PresentMon can leave its "PresentMon" ETW trace session running. Ask PresentMon to
+    /// stop it (the next capture would also stop it via --stop_existing_session). Best effort.
+    /// </summary>
+    private static void StopSession(string presentMonExe)
+    {
+        var r = ProcessRunner.Run(presentMonExe, "--terminate_existing_session", 10000);
+        if (r.TimedOut || r.ExitCode != 0)
+            Log.Warn($"PresentMon session cleanup after stop: exit {r.ExitCode}{(r.TimedOut ? " (timed out)" : "")} {Trim(r.Output, 200)}");
     }
 
     private static string Trim(string s, int max) => s.Length <= max ? s.Trim() : s[..max].Trim() + "...";

@@ -4,6 +4,10 @@
 
 Free and open source (MIT) - by **PR FRAG**.
 
+[![Buy me a coffee](docs/images/bmc-button.png)](https://buymeacoffee.com/riversde)
+
+X3D Core Pinner is free and stays free: no trial, no license key, nothing locked. If it helps you, a coffee keeps it going. The yellow *Buy me a coffee* button in the app's header (also in the tray menu and on the About tab) only opens this page in your browser; there are no popups or reminders.
+
 ![platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6) ![cpu](https://img.shields.io/badge/Ryzen-7950X3D%20%7C%207900X3D%20%7C%209950X3D%20%7C%209900X3D-ED1C24) ![license](https://img.shields.io/badge/license-MIT-green)
 
 ---

@@ -25,7 +25,9 @@ None by default. Only two features you use or turn on yourself connect to the in
 - *Frame analysis* downloads Intel PresentMon over HTTPS from GitHub (`api.github.com`, `github.com/GameTechDev`).
 - *Check for updates at startup* (off by default) makes one HTTPS request to `https://api.github.com/repos/riversde/X3DCorePinner/releases/latest`.
 
-These are standard HTTPS requests to GitHub. As with any web request, GitHub receives your IP address and normal request details, including a user-agent that names the app (`X3DCorePinner/<version>` for the PresentMon download, `X3DCorePinner (update check)` for the update check); see GitHub's privacy statement.
+The *Buy me a coffee* button (header, tray menu, About) and the repository link on the About tab make no request from the app: they hand the address to your desktop, which opens `https://buymeacoffee.com/riversde` or the GitHub repository page in your own browser, under that site's privacy policy.
+
+The two GitHub features above are standard HTTPS requests to GitHub. As with any web request, GitHub receives your IP address and normal request details, including a user-agent that names the app (`X3DCorePinner/<version>` for the PresentMon download, `X3DCorePinner (update check)` for the update check); see GitHub's privacy statement.
 
 ## How to delete your data
 

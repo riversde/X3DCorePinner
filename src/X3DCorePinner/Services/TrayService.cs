@@ -15,6 +15,8 @@ namespace X3DCorePinner.Services
         private readonly Forms.NotifyIcon _icon;
         private readonly Forms.ToolStripMenuItem _toggle;
         private readonly Forms.ToolStripMenuItem _restore;
+        private readonly Forms.ContextMenuStrip _menu;   // owned here, disposed with the cup image
+        private readonly Image? _cup;
 
         public event Action? OpenRequested;
         public event Action? ToggleRequested;
@@ -36,6 +38,11 @@ namespace X3DCorePinner.Services
             {
                 ToolTipText = Ui.L("Tray_Add_Foreground_Tip")
             };
+            _cup = LoadCup();
+            var donate = new Forms.ToolStripMenuItem(Ui.L("Donate_Menu"), _cup, (_, _) => Browser.OpenDonatePage())
+            {
+                ToolTipText = Ui.L("Donate_Hint")
+            };
             var exit = new Forms.ToolStripMenuItem(Ui.L("Tray_Exit"), null, (_, _) => ExitRequested?.Invoke());
 
             menu.Items.Add(open);
@@ -44,7 +51,9 @@ namespace X3DCorePinner.Services
             menu.Items.Add(_restore);
             menu.Items.Add(addFg);
             menu.Items.Add(new Forms.ToolStripSeparator());
+            menu.Items.Add(donate);
             menu.Items.Add(exit);
+            _menu = menu;
 
             _icon = new Forms.NotifyIcon
             {
@@ -58,6 +67,24 @@ namespace X3DCorePinner.Services
                 if (e.Button == Forms.MouseButtons.Left) OpenRequested?.Invoke();
             };
             _icon.BalloonTipClicked += (_, _) => OpenRequested?.Invoke();
+        }
+
+        /// <summary>Buy Me a Coffee cup for the tray menu; null (text-only item) if the resource can't be read.</summary>
+        private static Image? LoadCup()
+        {
+            try
+            {
+                var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/bmc-cup.png"));
+                if (res is null) return null;
+                using var s = res.Stream;
+                using var full = Image.FromStream(s);
+                return new Bitmap(full, new Size(16, 16));   // menu-sized copy; the stream can close
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Tray: could not load the coffee cup image: {ex.Message}");
+                return null;
+            }
         }
 
         private static Icon LoadIcon()
@@ -97,6 +124,8 @@ namespace X3DCorePinner.Services
         {
             _icon.Visible = false;
             _icon.Dispose();
+            _menu.Dispose();
+            _cup?.Dispose();
         }
     }
 }
