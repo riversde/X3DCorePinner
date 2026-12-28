@@ -111,6 +111,10 @@ public static class PresentMonService
                     {
                         await src.CopyToAsync(fs, ct).ConfigureAwait(false);
                     }
+                    // Inside the cleanup scope (review S-03): a stop right after the copy, or a failed
+                    // move, must not leave the .part file behind either.
+                    ct.ThrowIfCancellationRequested();
+                    File.Move(tmp, dest, overwrite: true);
                 }
                 catch
                 {
@@ -118,8 +122,6 @@ public static class PresentMonService
                     try { File.Delete(tmp); } catch { }
                     throw;
                 }
-                ct.ThrowIfCancellationRequested();
-                File.Move(tmp, dest, overwrite: true);
                 string hash = SecureFolder.Sha256Of(dest);
                 File.WriteAllText(PinFile, $"{name}|{hash}");
                 Log.Ok($"PresentMon downloaded over HTTPS from github.com/GameTechDev: {dest} (SHA-256 {hash})");
@@ -153,7 +155,10 @@ public static class PresentMonService
             var result = await Task.Run(() => ProcessRunner.Run(presentMonExe, args, (seconds + 30) * 1000, ct)).ConfigureAwait(false);
             if (result.Cancelled || ct.IsCancellationRequested)
             {
-                await Task.Run(() => StopSession(presentMonExe)).ConfigureAwait(false);
+                // Only a PresentMon we actually started can have left a trace session (review S-01):
+                // stopped before launch -> leave the session alone (it may be another tool's).
+                if (result.Started)
+                    await Task.Run(() => StopSession(presentMonExe)).ConfigureAwait(false);
                 try { File.Delete(csv); } catch { }
                 throw new OperationCanceledException(ct);
             }

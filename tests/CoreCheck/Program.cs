@@ -1274,7 +1274,32 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
               && browser.Contains("Environment.SpecialFolder.Windows"), "Links: Browser.Open checks the allowlist and starts explorer.exe by absolute path");
         Check(mwCs.Contains("Browser.Open(e.Uri.AbsoluteUri);") && !mwCs.Contains("ProcessStartInfo(ExplorerPath, e.Uri"),
               "Links: About repository link goes through Browser.Open");
+        // Review D-02: never a bare explorer.exe (empty Windows folder) - links AND the folder buttons fail closed.
+        Check(browser.Contains("Path.IsPathFullyQualified(path)") && browser.Contains("if (!ExplorerPathIsSafe(ExplorerPath))")
+              && mwCs.Contains("if (!Browser.ExplorerPathIsSafe(explorer))") && !mwCs.Contains("private static string ExplorerPath"),
+              "Links: explorer.exe must be a fully qualified path (links and Open folder)");
+        // Review S-05: an analysis error after Stop is a stop (CSV deleted), not a failure.
+        Check(System.Text.RegularExpressions.Regex.IsMatch(mwCs,
+              @"PresentMonService\.Analyze\(csv\)\);\s*\}\s*catch \(Exception\) when \(ct\.IsCancellationRequested\)\s*\{[^{]*\{ File\.Delete\(csv\); \} catch \{ \}\s*throw new OperationCanceledException\(ct\);"),
+              "Frame analysis: analysis error after Stop is treated as a stop and deletes the CSV");
+        // Review S-03: the last cancellation check and the move run inside the .part cleanup scope.
+        string pms = File.ReadAllText(Path.Combine(root, "src", "X3DCorePinner.Core", "PresentMonService.cs"));
+        Check(System.Text.RegularExpressions.Regex.IsMatch(pms,
+              @"CopyToAsync\(fs, ct\)[^;]*;\s*\}\s*(//[^\n]*\n\s*)*ct\.ThrowIfCancellationRequested\(\);\s*File\.Move\(tmp, dest, overwrite: true\);\s*\}\s*catch\s*\{[^}]*File\.Delete\(tmp\)"),
+              "PresentMon download: stop or failed move after the copy still deletes the .part file");
+        Check(pms.Contains("if (result.Started)") && pms.Contains("StopSession(presentMonExe)"),
+              "PresentMon capture: trace session is stopped only if PresentMon was actually started");
     }
+}
+
+// Review S-01: a run stopped before launch reports Started=false, so no session cleanup runs for it.
+{
+    using var pre = new CancellationTokenSource();
+    pre.Cancel();
+    var r = ProcessRunner.Run("/nonexistent/should-never-start", "", 1000, pre.Token);
+    Check(r.Cancelled && !r.Started, "ProcessRunner: cancelled before start -> Cancelled, not Started");
+    var missing = ProcessRunner.Run("/nonexistent/should-never-start", "", 1000, CancellationToken.None);
+    Check(!missing.Started && !missing.Cancelled, "ProcessRunner: launch failure -> not Started");
 }
 
 // UI resources: string keys must never shadow theme keys (styles, brushes). A string merged into

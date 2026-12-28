@@ -105,16 +105,19 @@ namespace X3DCorePinner
 
         private Brush FindBrush(string key) => (Brush)FindResource(key);
 
-        /// <summary>Absolute path - never resolve explorer.exe from the app folder or PATH.</summary>
-        private static string ExplorerPath =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-
         private static void OpenFolder(string dir)
         {
             try
             {
+                // Same absolute-path rule as links (Services/Browser): never a bare explorer.exe.
+                string explorer = Browser.ExplorerPath;
+                if (!Browser.ExplorerPathIsSafe(explorer))
+                {
+                    Log.Warn($"Not opening {dir}: the Windows folder could not be determined ({explorer}).");
+                    return;
+                }
                 Directory.CreateDirectory(dir);
-                Process.Start(new ProcessStartInfo(ExplorerPath, $"\"{dir}\"") { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(explorer, $"\"{dir}\"") { UseShellExecute = true });
             }
             catch (Exception ex)
             {
@@ -716,7 +719,17 @@ namespace X3DCorePinner
             string pm = await PresentMonService.EnsureAsync(progress, ct);
             string csv = await PresentMonService.CaptureAsync(pm, game, seconds, progress, ct);
             progress.Report(Ui.L("Fa_Analyzing"));
-            var stats = await Task.Run(() => PresentMonService.Analyze(csv));
+            FrameStats stats;
+            try
+            {
+                stats = await Task.Run(() => PresentMonService.Analyze(csv));
+            }
+            catch (Exception) when (ct.IsCancellationRequested)
+            {
+                // Stop pressed and the analysis also failed (review S-05): it is a stop, not a failure.
+                try { File.Delete(csv); } catch { }
+                throw new OperationCanceledException(ct);
+            }
             if (ct.IsCancellationRequested)
             {
                 // Stopped while analysing (#39): no result, no files.

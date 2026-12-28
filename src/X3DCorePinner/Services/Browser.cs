@@ -18,11 +18,24 @@ namespace X3DCorePinner.Services
         public static string ExplorerPath =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
+        /// <summary>
+        /// The Windows folder can come back empty (documented contract); then the path would be a bare
+        /// "explorer.exe" resolved by search order. Refuse instead (review D-02).
+        /// </summary>
+        public static bool ExplorerPathIsSafe(string path) =>
+            Path.IsPathFullyQualified(path) &&
+            string.Equals(Path.GetFileName(path), "explorer.exe", StringComparison.OrdinalIgnoreCase);
+
         public static bool Open(string url)
         {
             if (!ExternalLinks.IsAllowed(url))
             {
                 Log.Warn($"Refused to open a link that is not one of the app's own pages: {url}");
+                return false;
+            }
+            if (!ExplorerPathIsSafe(ExplorerPath))
+            {
+                Log.Warn($"Not opening the link: the Windows folder could not be determined ({ExplorerPath}).");
                 return false;
             }
             try
