@@ -520,19 +520,21 @@ engT.Stop();
     var hookEntered = new ManualResetEventSlim(false);
     var stopperRunning = new ManualResetEventSlim(false);
     var stopDone = new ManualResetEventSlim(false);
+    bool stopperStarted = false;
     eng42.AfterRestartDecisionForTests = () =>
     {
         eng42.AfterRestartDecisionForTests = null;
         hookEntered.Set();
         var stopper = new Thread(() => { stopperRunning.Set(); eng42.Stop(); stopDone.Set(); }) { IsBackground = true };
         stopper.Start();
-        stopperRunning.Wait(5000);      // the concurrent Stop() has started before Start() may run
-        // Old code (Start outside the lock): Stop() completes here, then Start() turns protection back on.
-        // Fixed code: Stop() is blocked on the lifecycle lock until this restart has finished.
-        stopDone.Wait(500);
+        stopperStarted = stopperRunning.Wait(5000);   // the concurrent Stop() thread runs before Start() may
+        // Old code (Start outside the lock): Stop() completes within this wait (nothing blocks it), then
+        // Start() turns protection back on. Fixed code: Stop() blocks on the lifecycle lock, the wait times
+        // out, and Stop() then stops the new loop. A generous wait keeps scheduler delays from masking the bug.
+        stopDone.Wait(3000);
     };
     gate42.Set();                       // the old loop finishes -> queued restart fires
-    Check(hookEntered.Wait(10000) && stopperRunning.Wait(10000) && stopDone.Wait(10000),
+    Check(hookEntered.Wait(10000) && WaitFor(() => Volatile.Read(ref stopperStarted)) && stopDone.Wait(10000),
           "#42 setup: restart decision reached, concurrent Stop() ran and finished");
     Check(WaitFor(() => !eng42.IsRunning && eng42.State == EngineState.Paused) && !eng42.IsActive && src42[10].Mask == ALL,
           "#42: Stop() racing with a queued restart wins - engine ends Paused, apps restored");
