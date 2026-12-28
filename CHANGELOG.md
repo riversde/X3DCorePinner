@@ -1,7 +1,7 @@
 # Changelog
 
-## Unreleased (1.5.1)
-Stop button for Frame analysis, Buy Me a Coffee button.
+## 1.5.1 - 2026-12-28
+Stop button for Frame analysis, Buy Me a Coffee button, links open without admin rights, keyboard navigation.
 
 - **New: Buy me a coffee.** X3D Core Pinner stays free (nothing locked, no trial). A yellow *Buy me a coffee* / *Invítame un café* button next to the status in the header, a *Support X3D Core Pinner (Buy Me a Coffee)* item just above *Exit* in the tray menu, and a link on the About tab open `https://buymeacoffee.com/riversde` in your browser. No popups or reminders. The app runs as administrator, so it hands the address to your running desktop (Explorer) and your browser normally starts with your normal rights, not as administrator (not if your desktop itself runs elevated, e.g. with UAC off); if that isn't possible, the app never opens the browser itself: it tries to copy the address to the clipboard and shows it in a message. The app opens only this page and its GitHub repository, and refuses any other address.
 - **Fixed: the GitHub link on the About tab opened the browser as administrator** (since 1.0, because the app runs elevated). It now opens the same way as the coffee button.
