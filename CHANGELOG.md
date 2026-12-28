@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (1.5.2)
+## 1.5.2 - 2026-12-28
 Frame analysis leaves other capture tools alone; pause and sign-out fixes.
 
 - **Fixed: Frame analysis could end another tool's capture (#41).** PresentMon was started with its default trace-session name ("PresentMon"), which other PresentMon-based tools (CapFrameX, a PresentMon you run yourself) use too. Starting a capture (which clears a leftover session of the same name) or stopping one could therefore end their capture. X3D Core Pinner now uses its own session name (`X3DCorePinner_FrameAnalysis`) for every capture and for the clean-up after Stop, so it only ever clears its own session.
