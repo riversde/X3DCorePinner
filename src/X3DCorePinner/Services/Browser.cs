@@ -9,8 +9,9 @@ namespace X3DCorePinner.Services
     /// <summary>
     /// Opens one of the app's fixed web pages (ExternalLinks) in the user's default browser.
     /// The app runs elevated, so the address goes through explorer.exe (absolute path): Explorer
-    /// hands it to the already-running desktop shell, and the browser starts un-elevated in the
-    /// user's session. Anything not on the allowlist is refused and logged.
+    /// hands it to the already-running desktop shell, so the browser normally starts with the desktop
+    /// user's normal rights (not if the shell itself runs elevated, e.g. UAC off). Anything not on
+    /// the allowlist is refused and logged.
     /// </summary>
     public static class Browser
     {
@@ -33,14 +34,15 @@ namespace X3DCorePinner.Services
                 Log.Warn($"Refused to open a link that is not one of the app's own pages: {url}");
                 return false;
             }
-            if (!ExplorerPathIsSafe(ExplorerPath))
+            string explorer = ExplorerPath;   // validate and launch the SAME value (review N-01)
+            if (!ExplorerPathIsSafe(explorer))
             {
-                Log.Warn($"Not opening the link: the Windows folder could not be determined ({ExplorerPath}).");
+                Log.Warn($"Not opening the link: the Windows folder could not be determined ({explorer}).");
                 return false;
             }
             try
             {
-                Process.Start(new ProcessStartInfo(ExplorerPath, url) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(explorer, url) { UseShellExecute = true });
                 return true;
             }
             catch (Exception ex)

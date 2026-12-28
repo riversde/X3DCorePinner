@@ -1270,12 +1270,13 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
               && tray.IndexOf("menu.Items.Add(donate);", StringComparison.Ordinal) < tray.IndexOf("menu.Items.Add(exit);", StringComparison.Ordinal)
               && tray.Contains("menu.Items.Add(donate);"), "Donate: tray item just above Exit");
         // Every external page goes through the allowlist and explorer.exe by absolute path; no raw URL Process.Start.
-        Check(browser.Contains("if (!ExternalLinks.IsAllowed(url))") && browser.Contains("new ProcessStartInfo(ExplorerPath, url)")
-              && browser.Contains("Environment.SpecialFolder.Windows"), "Links: Browser.Open checks the allowlist and starts explorer.exe by absolute path");
+        Check(browser.Contains("if (!ExternalLinks.IsAllowed(url))") && browser.Contains("new ProcessStartInfo(explorer, url)")
+              && browser.Contains("string explorer = ExplorerPath;") && browser.Contains("Environment.SpecialFolder.Windows"), "Links: Browser.Open checks the allowlist and starts explorer.exe by absolute path");
         Check(mwCs.Contains("Browser.Open(e.Uri.AbsoluteUri);") && !mwCs.Contains("ProcessStartInfo(ExplorerPath, e.Uri"),
               "Links: About repository link goes through Browser.Open");
         // Review D-02: never a bare explorer.exe (empty Windows folder) - links AND the folder buttons fail closed.
-        Check(browser.Contains("Path.IsPathFullyQualified(path)") && browser.Contains("if (!ExplorerPathIsSafe(ExplorerPath))")
+        Check(browser.Contains("Path.IsPathFullyQualified(path)") && browser.Contains("if (!ExplorerPathIsSafe(explorer))")
+              && browser.Contains("new ProcessStartInfo(explorer, url)")   // review N-01: launch the validated value
               && mwCs.Contains("if (!Browser.ExplorerPathIsSafe(explorer))") && !mwCs.Contains("private static string ExplorerPath"),
               "Links: explorer.exe must be a fully qualified path (links and Open folder)");
         // Review S-05: an analysis error after Stop is a stop (CSV deleted), not a failure.
