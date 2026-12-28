@@ -142,21 +142,15 @@ public static class PresentMonService
         Directory.CreateDirectory(AppInfo.ReportsDir);
         string csv = Path.Combine(AppInfo.ReportsDir, $"PresentMon_{Path.GetFileNameWithoutExtension(processExe)}_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
 
-        string[] argSets =
-        {
-            $"--process_name \"{processExe}\" --output_file \"{csv}\" --timed {seconds} --terminate_after_timed --stop_existing_session --no_console_stats",
-            $"--process_name \"{processExe}\" --output_file \"{csv}\" --timed {seconds} --terminate_after_timed"
-        };
-
-        foreach (var args in argSets)
+        foreach (var args in CaptureArgSets(processExe, csv, seconds))
         {
             progress?.Report(CoreText.T("Pm_Capturing", "Capturing {0} for {1} s - go back to the game and play...", processExe, seconds));
             ct.ThrowIfCancellationRequested();
             var result = await Task.Run(() => ProcessRunner.Run(presentMonExe, args, (seconds + 30) * 1000, ct)).ConfigureAwait(false);
             if (result.Cancelled || ct.IsCancellationRequested)
             {
-                // Only a PresentMon we actually started can have left a trace session (review S-01):
-                // stopped before launch -> leave the session alone (it may be another tool's).
+                // Only a PresentMon we actually started can have left a trace session (review S-01);
+                // the cleanup targets only our own session name (#41).
                 if (result.Started)
                     await Task.Run(() => StopSession(presentMonExe)).ConfigureAwait(false);
                 try { File.Delete(csv); } catch { }
@@ -169,12 +163,32 @@ public static class PresentMonService
     }
 
     /// <summary>
-    /// A killed PresentMon can leave its "PresentMon" ETW trace session running. Ask PresentMon to
-    /// stop it (the next capture would also stop it via --stop_existing_session). Best effort.
+    /// ETW session name for our captures (#41). PresentMon's default is "PresentMon", shared with any
+    /// other PresentMon-based tool (CapFrameX, a manual PresentMon, ...); --stop_existing_session and
+    /// --terminate_existing_session act on the session with the SAME name (case-insensitive), so with
+    /// our own name they can never end another tool's capture. One fixed name (not one per capture):
+    /// the app runs one capture at a time (single instance, exclusive Frame analysis), and a fixed
+    /// name lets the next capture clear a session left behind by a killed run of ours instead of
+    /// leaking it (Windows has a limited number of trace sessions).
+    /// </summary>
+    internal const string SessionName = "X3DCorePinner_FrameAnalysis";
+
+    /// <summary>Command lines tried in order (the second for builds that reject an option of the first).</summary>
+    internal static string[] CaptureArgSets(string processExe, string csv, int seconds) => new[]
+    {
+        $"--session_name {SessionName} --process_name \"{processExe}\" --output_file \"{csv}\" --timed {seconds} --terminate_after_timed --stop_existing_session --no_console_stats",
+        $"--session_name {SessionName} --process_name \"{processExe}\" --output_file \"{csv}\" --timed {seconds} --terminate_after_timed"
+    };
+
+    internal static string StopSessionArgs => $"--session_name {SessionName} --terminate_existing_session";
+
+    /// <summary>
+    /// A killed PresentMon can leave our ETW trace session running. Ask PresentMon to stop it
+    /// (the next capture would also stop it via --stop_existing_session). Best effort.
     /// </summary>
     private static void StopSession(string presentMonExe)
     {
-        var r = ProcessRunner.Run(presentMonExe, "--terminate_existing_session", 10000);
+        var r = ProcessRunner.Run(presentMonExe, StopSessionArgs, 10000);
         if (r.TimedOut || r.ExitCode != 0)
             Log.Warn($"PresentMon session cleanup after stop: exit {r.ExitCode}{(r.TimedOut ? " (timed out)" : "")} {Trim(r.Output, 200)}");
     }

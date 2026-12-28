@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (1.5.2)
+Frame analysis leaves other capture tools alone; pause and sign-out fixes.
+
+- **Fixed: Frame analysis could end another tool's capture (#41).** PresentMon was started with its default trace-session name ("PresentMon"), which other PresentMon-based tools (CapFrameX, a PresentMon you run yourself) use too. Starting a capture (which clears a leftover session of the same name) or stopping one could therefore end their capture. X3D Core Pinner now uses its own session name (`X3DCorePinner_FrameAnalysis`) for every capture and for the clean-up after Stop, so it only ever clears its own session.
+- **Fixed: a pause could be undone by a resume that was waiting (#42).** If you resumed protection while a pause was still restoring apps, and then paused again at the exact moment that restore finished, protection could turn back on. A pause now always wins.
+- **Fixed: sign-out / shutdown during Frame analysis (#42).** When Windows signs out or shuts down, a running capture or A/B test is now stopped as well (not only when you exit the app), and an A/B test can no longer turn protection back on while Windows is ending the session. If the sign-out or shutdown is cancelled (for example *Cancel* on the "these apps are preventing sign-out" screen), the app notices: protection comes back on if you had it on. Before, it stayed paused until you turned it on again.
+
 ## 1.5.1 - 2026-12-28
 Stop button for Frame analysis, Buy Me a Coffee button, links open without admin rights, keyboard navigation.
 
