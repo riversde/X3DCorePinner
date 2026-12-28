@@ -32,6 +32,8 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <!-- Official Buy Me a Coffee cup (resized copy; the creator kit stays out of git). -->
+    <Resource Include="Assets\bmc-cup.png" />
   </ItemGroup>
 
 </Project>

@@ -142,6 +142,10 @@
     <sys:String x:Key="Tray_Add_Foreground">Add foreground app as a game</sys:String>
     <sys:String x:Key="Tray_Add_Foreground_Tip">Adds the app you are looking at to the Games list (you will be asked to confirm).</sys:String>
     <sys:String x:Key="Tray_Exit">Exit</sys:String>
+    <sys:String x:Key="Donate_Button">Buy me a coffee</sys:String>
+    <sys:String x:Key="Donate_Menu">Support X3D Core Pinner (Buy Me a Coffee)</sys:String>
+    <sys:String x:Key="Donate_Hint">X3D Core Pinner is free. If it helps you, a coffee keeps it going. Opens in your browser.</sys:String>
+    <sys:String x:Key="Donate_Tip">X3D Core Pinner is free. If it helps you, a coffee keeps it going. Opens buymeacoffee.com in your browser.</sys:String>
     <sys:String x:Key="Notif_Restored_Body">{0} background app(s) left on the frequency CCD by the previous run were set back to their original cores.</sys:String>
     <sys:String x:Key="Notif_Protection_Active">Protection active</sys:String>
     <sys:String x:Key="Notif_Protection_Active_Body">Watching {0} games. Background apps move to CPUs {1} while you play.</sys:String>

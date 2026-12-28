@@ -1224,6 +1224,59 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
       "V-gen: an event admitted in game A never writes in game B's session");
 
 
+// Buy Me a Coffee: the elevated app opens only its own fixed pages, through explorer.exe (un-elevated browser).
+{
+    Check(X3DCorePinner.Core.ExternalLinks.IsAllowed(AppInfo.DonateUrl), "Links: donate page allowed");
+    Check(X3DCorePinner.Core.ExternalLinks.IsAllowed(AppInfo.RepoUrl), "Links: repository page allowed");
+    Check(AppInfo.DonateUrl == "https://buymeacoffee.com/riversde", "Links: donate address is the official page");
+    string[] rejected =
+    {
+        "https://buymeacoffee.com/riversde/", "https://buymeacoffee.com/Riversde", "HTTPS://buymeacoffee.com/riversde",
+        "http://buymeacoffee.com/riversde", "https://buymeacoffee.com:444/riversde", "https://user@buymeacoffee.com/riversde",
+        "https://buymeacoffee.com/riversde?x=1", "https://buymeacoffee.com/riversde.evil.example", "https://buymeacoffee.com/other",
+        "https://evil.example/https://buymeacoffee.com/riversde", " https://buymeacoffee.com/riversde", "https://github.com/riversde/X3DCorePinner/",
+        "file:///C:/Windows/System32/cmd.exe", "javascript:alert(1)", "C:\\Windows\\System32\\cmd.exe", "", null!
+    };
+    var wronglyAllowed = rejected.Where(X3DCorePinner.Core.ExternalLinks.IsAllowed).ToList();
+    Check(wronglyAllowed.Count == 0, "Links: look-alikes, other schemes/ports/case, paths and programs refused"
+          + (wronglyAllowed.Count > 0 ? " (" + string.Join(", ", wronglyAllowed) + ")" : ""));
+
+    string? root = AppContext.BaseDirectory;
+    while (root != null && !File.Exists(Path.Combine(root, "X3DCorePinner.sln"))) root = Path.GetDirectoryName(root);
+    if (root == null) Console.WriteLine("SKIP  Donate UI wiring check (source tree not found)");
+    else
+    {
+        string ui = Path.Combine(root, "src", "X3DCorePinner");
+        string mw = File.ReadAllText(Path.Combine(ui, "MainWindow.xaml"));
+        string mwCs = File.ReadAllText(Path.Combine(ui, "MainWindow.xaml.cs"));
+        string tray = File.ReadAllText(Path.Combine(ui, "Services", "TrayService.cs"));
+        string browser = File.ReadAllText(Path.Combine(ui, "Services", "Browser.cs"));
+        string proj = File.ReadAllText(Path.Combine(ui, "X3DCorePinner.csproj"));
+        var cup = Path.Combine(ui, "Assets", "bmc-cup.png");
+        byte[] png = File.Exists(cup) ? File.ReadAllBytes(cup) : Array.Empty<byte>();
+        Check(png.Length > 24 && png[0] == 0x89 && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G'
+              && proj.Contains("<Resource Include=\"Assets\\bmc-cup.png\" />"), "Donate: cup image is a PNG compiled in as a WPF resource");
+        // Header pill: on the main screen (header row, not a tab), wired to the donate handler.
+        int header = mw.IndexOf("<!-- ======================================================== header -->", StringComparison.Ordinal);
+        int body = mw.IndexOf("<!-- ======================================================== body -->", StringComparison.Ordinal);
+        int pill = mw.IndexOf("x:Name=\"BtnDonate\"", StringComparison.Ordinal);
+        Check(header >= 0 && pill > header && pill < body && mw.Contains("Click=\"BtnDonate_Click\"")
+              && mw.Contains("Style=\"{StaticResource DonateButton}\""), "Donate: header pill on the main screen, wired to BtnDonate_Click");
+        Check(mwCs.Contains("BtnDonate_Click(object sender, RoutedEventArgs e) => Browser.OpenDonatePage();")
+              && mw.Contains("RequestNavigate=\"DonateLink_RequestNavigate\"")
+              && System.Text.RegularExpressions.Regex.IsMatch(mwCs, @"DonateLink_RequestNavigate\([^)]*\)\s*\{\s*Browser\.OpenDonatePage\(\);"),
+              "Donate: About link and header pill both call Browser.OpenDonatePage");
+        Check(tray.Contains("Ui.L(\"Donate_Menu\")") && tray.Contains("Browser.OpenDonatePage()")
+              && tray.IndexOf("menu.Items.Add(donate);", StringComparison.Ordinal) < tray.IndexOf("menu.Items.Add(exit);", StringComparison.Ordinal)
+              && tray.Contains("menu.Items.Add(donate);"), "Donate: tray item just above Exit");
+        // Every external page goes through the allowlist and explorer.exe by absolute path; no raw URL Process.Start.
+        Check(browser.Contains("if (!ExternalLinks.IsAllowed(url))") && browser.Contains("new ProcessStartInfo(ExplorerPath, url)")
+              && browser.Contains("Environment.SpecialFolder.Windows"), "Links: Browser.Open checks the allowlist and starts explorer.exe by absolute path");
+        Check(mwCs.Contains("Browser.Open(e.Uri.AbsoluteUri);") && !mwCs.Contains("ProcessStartInfo(ExplorerPath, e.Uri"),
+              "Links: About repository link goes through Browser.Open");
+    }
+}
+
 // UI resources: string keys must never shadow theme keys (styles, brushes). A string merged into
 // Application.Resources under a Style's key makes {StaticResource X} resolve to the string and the
 // window fails to load ("Set property ... Style threw an exception", 1.3.0 test build).

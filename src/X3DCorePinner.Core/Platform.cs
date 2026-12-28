@@ -14,6 +14,8 @@ public static class AppInfo
     public const string ProductName = "X3D Core Pinner";
     public const string Author = "PR FRAG";
     public const string RepoUrl = "https://github.com/riversde/X3DCorePinner";
+    /// <summary>Buy Me a Coffee page (header pill, tray, About). Opened only in the user's browser; the app sends nothing.</summary>
+    public const string DonateUrl = "https://buymeacoffee.com/riversde";
     public const string TaskName = "X3D Core Pinner";
     public const string DataFolderName = "X3DCorePinner";
 

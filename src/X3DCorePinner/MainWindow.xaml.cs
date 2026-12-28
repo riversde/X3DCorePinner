@@ -1041,15 +1041,17 @@ namespace X3DCorePinner
 
         private void Hyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
         {
-            try
-            {
-                // Through explorer.exe so the browser opens un-elevated in the user's session.
-                Process.Start(new ProcessStartInfo(ExplorerPath, e.Uri.AbsoluteUri) { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                Log.Warn($"Could not open link: {ex.Message}");
-            }
+            // Fixed pages only, through explorer.exe so the browser opens un-elevated (Services/Browser).
+            Browser.Open(e.Uri.AbsoluteUri);
+            e.Handled = true;
+        }
+
+        /// <summary>Header pill and About link: opens the Buy Me a Coffee page. Nothing else happens.</summary>
+        private void BtnDonate_Click(object sender, RoutedEventArgs e) => Browser.OpenDonatePage();
+
+        private void DonateLink_RequestNavigate(object sender, RequestNavigateEventArgs e)
+        {
+            Browser.OpenDonatePage();
             e.Handled = true;
         }
 

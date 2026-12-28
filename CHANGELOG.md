@@ -1,7 +1,9 @@
 # Changelog
 
 ## Unreleased (1.5.1)
-Stop button for Frame analysis.
+Stop button for Frame analysis, Buy Me a Coffee button.
+
+- **New: Buy me a coffee.** X3D Core Pinner stays free (nothing locked, no trial). A yellow *Buy me a coffee* / *Invítame un café* button next to the status in the header, a *Support X3D Core Pinner (Buy Me a Coffee)* item just above *Exit* in the tray menu, and a link on the About tab open `https://buymeacoffee.com/riversde` in your browser. No popups or reminders. The app runs as administrator, so the page is opened through Explorer and the browser starts as you, not elevated; the app opens only this page and its GitHub repository, and refuses any other address.
 
 - **New: stop a running capture (#39).** While a Frame analysis capture or an A/B test runs, the *Start capture* button turns into *Stop*. Stopping ends PresentMon right away (instead of waiting for the full capture time), stops its trace session, and saves no result. Stopping an A/B test makes no comparison and puts protection back exactly as it was before the test; a capture A that had already finished stays in Recent captures as a normal capture. A PresentMon download in progress can be stopped too, and no partial download is kept. Exiting the app during a capture stops it the same way, so no PresentMon is left running.
 
