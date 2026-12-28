@@ -517,19 +517,23 @@ engT.Stop();
     gate42.Reset();
     eng42.Stop();                       // times out: the old loop is still restoring
     eng42.Start();                      // queued behind it
-    Thread? stopper = null;
+    var hookEntered = new ManualResetEventSlim(false);
+    var stopperRunning = new ManualResetEventSlim(false);
     var stopDone = new ManualResetEventSlim(false);
-    bool hookRan = false;
     eng42.AfterRestartDecisionForTests = () =>
     {
-        hookRan = true;
         eng42.AfterRestartDecisionForTests = null;
-        stopper = new Thread(() => { eng42.Stop(); stopDone.Set(); }) { IsBackground = true };
+        hookEntered.Set();
+        var stopper = new Thread(() => { stopperRunning.Set(); eng42.Stop(); stopDone.Set(); }) { IsBackground = true };
         stopper.Start();
-        stopDone.Wait(500);            // old code: the Stop completes here, before Start() runs
+        stopperRunning.Wait(5000);      // the concurrent Stop() has started before Start() may run
+        // Old code (Start outside the lock): Stop() completes here, then Start() turns protection back on.
+        // Fixed code: Stop() is blocked on the lifecycle lock until this restart has finished.
+        stopDone.Wait(500);
     };
     gate42.Set();                       // the old loop finishes -> queued restart fires
-    Check(WaitFor(() => hookRan) && stopDone.Wait(10000), "#42 setup: restart decision reached, concurrent Stop() finished");
+    Check(hookEntered.Wait(10000) && stopperRunning.Wait(10000) && stopDone.Wait(10000),
+          "#42 setup: restart decision reached, concurrent Stop() ran and finished");
     Check(WaitFor(() => !eng42.IsRunning && eng42.State == EngineState.Paused) && !eng42.IsActive && src42[10].Mask == ALL,
           "#42: Stop() racing with a queued restart wins - engine ends Paused, apps restored");
     eng42.Stop();
@@ -1356,24 +1360,24 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
           "#41: PresentMon is only ever started with those command lines");
 }
 
-// #42: every exit path sets the "exiting" intent BEFORE cancelling a capture / stopping the engine, and a
-// cancelled sign-out (WM_ENDSESSION FALSE) clears it and restores the user's protection choice.
+// #42: every exit path (ExitApp, OnExit, Windows sign-out / shutdown) sets the "exiting" intent BEFORE
+// cancelling a capture / stopping the engine, and nothing turns protection back on once it is set.
+// Sign-out is an exit: WPF calls Shutdown() itself when SessionEnding is not cancelled (review R-01).
 {
     string appSrc = File.ReadAllText(Path.Combine(AppContext.BaseDirectory.Split(new[] { "tests" }, StringSplitOptions.None)[0], "src", "X3DCorePinner", "App.xaml.cs"));
     string Body(string sig) { int i = appSrc.IndexOf(sig, StringComparison.Ordinal); return i < 0 ? "" : appSrc.Substring(i, Math.Min(1500, appSrc.Length - i)); }
     static bool Before(string s, string a, string b) { int ia = s.IndexOf(a, StringComparison.Ordinal), ib = s.IndexOf(b, StringComparison.Ordinal); return ia >= 0 && ib > ia; }
     string onExit = Body("protected override void OnExit(");
     string onEnd = Body("protected override void OnSessionEnding(");
-    Check(appSrc.Contains("public bool IsExiting => _exiting || _sessionEnding;"), "#42: IsExiting covers a session that is ending");
+    string toggle = Body("public void ToggleProtection()");
     Check(Before(onExit, "_exiting = true;", "CancelFrameAnalysis()") && Before(onExit, "_exiting = true;", "Engine?.Stop()"),
           "#42: OnExit marks exiting before cancelling the capture and stopping the engine");
-    Check(Before(onEnd, "_sessionEnding = true;", "CancelFrameAnalysis()") && Before(onEnd, "CancelFrameAnalysis()", "Engine?.Stop()")
-          && onEnd.Contains("_resumeAfterCancelledSessionEnd = Config?.EngineEnabled == true"),
-          "#42: OnSessionEnding marks the session end, cancels the capture, then stops the engine; remembers the user's choice");
-    Check(appSrc.Contains("msg == WM_ENDSESSION && wParam == IntPtr.Zero && _sessionEnding") && appSrc.Contains("const int WM_ENDSESSION = 0x0016;")
-          && Before(Body("private void OnSessionEndCancelled()"), "_sessionEnding = false;", "Engine.Start();")
-          && appSrc.Contains("CreateSessionWatcher();"),
-          "#42: a cancelled sign-out clears the flag and turns protection back on if the user had it on");
+    Check(Before(onEnd, "_exiting = true;", "CancelFrameAnalysis()") && Before(onEnd, "CancelFrameAnalysis()", "Engine?.Stop()")
+          && !onEnd.Contains("e.Cancel"),
+          "#42: a Windows sign-out / shutdown is an exit: exiting set, capture cancelled, engine stopped; never vetoed");
+    Check(Before(toggle, "if (_exiting) return;", "Engine.Start()"), "#42 R-03: no pause/resume toggle once the app is exiting");
+    Check(appSrc.Contains("public bool IsExiting => _exiting;") && !appSrc.Contains("WM_ENDSESSION") && !appSrc.Contains("_sessionEnding"),
+          "#42 R-01: no cancelled-sign-out watcher (unreachable: WPF has already shut down)");
 }
 
 // Review S-01: a run stopped before launch reports Started=false, so no session cleanup runs for it.

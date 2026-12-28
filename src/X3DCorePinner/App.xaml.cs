@@ -28,10 +28,6 @@ namespace X3DCorePinner
         private Thread? _showListener;
         private global::X3DCorePinner.MainWindow? _window;
         private bool _exiting;
-        // #42: Windows is signing out / shutting down (set in OnSessionEnding, cleared if it is cancelled).
-        private volatile bool _sessionEnding;
-        private bool _resumeAfterCancelledSessionEnd;
-        private HwndSource? _sessionSource;
 
         // CI smoke test (--smoke-test [--ui-language=en|es]): normal startup, open every tab, exit.
         // Exit code 0 = the UI loaded; 3 = a UI exception occurred (logged, no dialog that could hang CI).
@@ -71,10 +67,10 @@ namespace X3DCorePinner
         public string? RecoveryMessage { get; set; }
         public TrayService Tray { get; private set; } = null!;
         /// <summary>
-        /// True while the app is closing for good (ExitApp / OnExit) or Windows is ending the session.
-        /// Flows that would turn protection back on (A/B test) check this and leave it alone (#42).
+        /// True once the app is closing for good: ExitApp, OnExit or a Windows sign-out / shutdown (#42).
+        /// Flows that would turn protection back on (A/B test, pause/resume toggle) check this and stop.
         /// </summary>
-        public bool IsExiting => _exiting || _sessionEnding;
+        public bool IsExiting => _exiting;
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -199,9 +195,6 @@ namespace X3DCorePinner
 
             // #18: global hotkey to pause / resume protection.
             ApplyHotkey(Config.GlobalHotkey);
-
-            // #42: learn when a sign-out / shutdown is cancelled (WM_ENDSESSION with FALSE).
-            CreateSessionWatcher();
 
             // #17: opt-in update check - notify only, never downloads. Off by default.
             if (Config.CheckForUpdates) _ = CheckForUpdatesAsync();
@@ -469,6 +462,7 @@ namespace X3DCorePinner
 
         public void ToggleProtection()
         {
+            if (_exiting) return;   // #42 review R-03: a queued tray/hotkey action must not restart protection while exiting
             if (Engine.State == EngineState.Unsupported) return;
             if (!Engine.IsActive && !EnsureOwnership()) return;
             if (ExclusiveOperation != null)
@@ -648,7 +642,6 @@ namespace X3DCorePinner
             try { ev?.Set(); } catch { }
             try { ev?.Dispose(); xv?.Dispose(); rv?.Dispose(); } catch { }
             try { ApplyHotkey(false); } catch { }
-            try { _sessionSource?.RemoveHook(SessionWndProc); _sessionSource?.Dispose(); _sessionSource = null; } catch { }
             try { _ownership?.Dispose(); } catch { }
             try { _mutex?.ReleaseMutex(); } catch { }
             _mutex?.Dispose();
@@ -657,63 +650,17 @@ namespace X3DCorePinner
 
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
         {
-            // Windows sign-out / shutdown: restore affinities before processes are killed.
-            // #42: mark the shutdown FIRST, so a running A/B test that is cancelled here does not turn
-            // protection back on afterwards; stop a running capture (no PresentMon left behind).
-            // Config.EngineEnabled is not changed: protection starts as usual at the next sign-in.
-            _sessionEnding = true;
-            Log.Info($"Windows is ending the session ({e.ReasonSessionEnding}) - stopping any capture and restoring all pinned processes.");
+            // Windows sign-out / shutdown. WPF calls Shutdown() right after this returns (unless an app
+            // cancels the event, which we never do: it would veto the user's sign-out) - see dotnet/wpf
+            // Application.WmQueryEndSession. So this IS an exit, even if the sign-out is cancelled later.
+            // #42: mark exiting FIRST (a cancelled A/B test must not turn protection back on), stop a running
+            // capture (no PresentMon left behind), then restore affinities before processes are killed.
+            // Config.EngineEnabled is not changed: protection starts as usual at the next start.
+            _exiting = true;
+            Log.Info($"Windows is ending the session ({e.ReasonSessionEnding}) - X3D Core Pinner closes: stopping any capture and restoring all pinned processes.");
             try { _window?.CancelFrameAnalysis(); } catch { }
-            // The user's choice is Config.EngineEnabled (only their toggle/import change it; an A/B test
-            // that has protection paused right now does not), so a cancelled sign-out restores THAT.
-            _resumeAfterCancelledSessionEnd = Config?.EngineEnabled == true && _ownership != null;
             try { Engine?.Stop(); } catch { }
             base.OnSessionEnding(e);
-        }
-
-        // ------------------------------------------------------------------ #42: cancelled sign-out
-
-        /// <summary>
-        /// Hidden top-level window (not message-only: WM_QUERYENDSESSION / WM_ENDSESSION go to top-level
-        /// windows) that tells us when Windows cancels a sign-out / shutdown, e.g. "Cancel" on the
-        /// "these apps are preventing sign-out" screen. WPF raises SessionEnding but has no cancel event.
-        /// </summary>
-        private void CreateSessionWatcher()
-        {
-            try
-            {
-                var parameters = new HwndSourceParameters("X3DCorePinnerSession") { Width = 0, Height = 0, WindowStyle = 0 };
-                _sessionSource = new HwndSource(parameters);
-                _sessionSource.AddHook(SessionWndProc);
-            }
-            catch (Exception ex)
-            {
-                Log.Warn($"Session watcher could not be created: {ex.Message} (a cancelled sign-out then leaves protection paused).");
-            }
-        }
-
-        private IntPtr SessionWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-        {
-            const int WM_ENDSESSION = 0x0016;
-            // wParam FALSE = the session is NOT ending after all.
-            if (msg == WM_ENDSESSION && wParam == IntPtr.Zero && _sessionEnding)
-                Dispatcher.BeginInvoke(new Action(OnSessionEndCancelled));
-            return IntPtr.Zero;
-        }
-
-        private void OnSessionEndCancelled()
-        {
-            if (!_sessionEnding || _exiting) return;
-            _sessionEnding = false;
-            bool resume = _resumeAfterCancelledSessionEnd;
-            _resumeAfterCancelledSessionEnd = false;
-            Log.Info("The sign-out / shutdown was cancelled - X3D Core Pinner keeps running.");
-            if (resume && Engine.State != EngineState.Unsupported)
-            {
-                Engine.Start();
-                Log.Info("Protection turned back on (it was on before the sign-out started).");
-            }
-            OnEngineStateChanged(Engine.State);
         }
     }
 }
