@@ -1224,7 +1224,8 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
       "V-gen: an event admitted in game A never writes in game B's session");
 
 
-// Buy Me a Coffee: the elevated app opens only its own fixed pages, through explorer.exe (un-elevated browser).
+// Buy Me a Coffee: the elevated app opens only its own fixed pages, through the running desktop shell (Services/DesktopShell).
+// Source checks below cover wiring only; the COM handoff (browser Elevated = No) and keyboard traversal are manual Windows tests.
 {
     Check(X3DCorePinner.Core.ExternalLinks.IsAllowed(AppInfo.DonateUrl), "Links: donate page allowed");
     Check(X3DCorePinner.Core.ExternalLinks.IsAllowed(AppInfo.RepoUrl), "Links: repository page allowed");
@@ -1269,7 +1270,6 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
         Check(tray.Contains("Ui.L(\"Donate_Menu\")") && tray.Contains("Browser.OpenDonatePage()")
               && tray.IndexOf("menu.Items.Add(donate);", StringComparison.Ordinal) < tray.IndexOf("menu.Items.Add(exit);", StringComparison.Ordinal)
               && tray.Contains("menu.Items.Add(donate);"), "Donate: tray item just above Exit");
-        // Every external page goes through the allowlist and explorer.exe by absolute path; no raw URL Process.Start.
         // v1.5.1 live test: "explorer.exe <url>" from the elevated app gave an ELEVATED browser. Links now go only
         // through the running desktop shell (IShellDispatch2.ShellExecute); on failure the address is copied, never launched here.
         string shell = File.ReadAllText(Path.Combine(ui, "Services", "DesktopShell.cs"));
@@ -1288,10 +1288,10 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
               "Keyboard: nav is one Tab stop and themed controls show the focus ring");
         Check(mwCs.Contains("Browser.Open(e.Uri.AbsoluteUri);") && !mwCs.Contains("ProcessStartInfo(ExplorerPath, e.Uri"),
               "Links: About repository link goes through Browser.Open");
-        // Review D-02: never a bare explorer.exe (empty Windows folder) - links AND the folder buttons fail closed.
+        // Review D-02: never a bare explorer.exe (empty Windows folder) for the folder buttons (links no longer use explorer.exe).
         Check(browser.Contains("Path.IsPathFullyQualified(path)")
               && mwCs.Contains("if (!Browser.ExplorerPathIsSafe(explorer))") && !mwCs.Contains("private static string ExplorerPath"),
-              "Links: explorer.exe must be a fully qualified path (links and Open folder)");
+              "Folders: Open logs / Open data folder need a fully qualified explorer.exe path");
         // Review S-05: an analysis error after Stop is a stop (CSV deleted), not a failure.
         Check(System.Text.RegularExpressions.Regex.IsMatch(mwCs,
               @"PresentMonService\.Analyze\(csv\)\);\s*\}\s*catch \(Exception\) when \(ct\.IsCancellationRequested\)\s*\{[^{]*\{ File\.Delete\(csv\); \} catch \{ \}\s*throw new OperationCanceledException\(ct\);"),
