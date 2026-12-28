@@ -1,21 +1,22 @@
 // X3D Core Pinner - Copyright (c) 2026 PR FRAG - MIT License
 using System;
-using System.Diagnostics;
 using System.IO;
+using System.Windows;
 using X3DCorePinner.Core;
 
 namespace X3DCorePinner.Services
 {
     /// <summary>
     /// Opens one of the app's fixed web pages (ExternalLinks) in the user's default browser.
-    /// The app runs elevated, so the address goes through explorer.exe (absolute path): Explorer
-    /// hands it to the already-running desktop shell, so the browser normally starts with the desktop
-    /// user's normal rights (not if the shell itself runs elevated, e.g. UAC off). Anything not on
-    /// the allowlist is refused and logged.
+    /// The app runs elevated, so the address is handed to the running desktop shell (DesktopShell),
+    /// which opens it with the signed-in user's normal rights (unless the desktop itself runs
+    /// elevated, e.g. UAC off). If that is not possible, the address is copied to the clipboard and
+    /// the user is told - the app never starts the browser itself, so it can't inherit admin rights.
+    /// Anything not on the allowlist is refused and logged.
     /// </summary>
     public static class Browser
     {
-        /// <summary>Absolute path - never resolve explorer.exe from the app folder or PATH.</summary>
+        /// <summary>Absolute path - never resolve explorer.exe from the app folder or PATH (folder buttons).</summary>
         public static string ExplorerPath =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
@@ -34,22 +35,20 @@ namespace X3DCorePinner.Services
                 Log.Warn($"Refused to open a link that is not one of the app's own pages: {url}");
                 return false;
             }
-            string explorer = ExplorerPath;   // validate and launch the SAME value (review N-01)
-            if (!ExplorerPathIsSafe(explorer))
-            {
-                Log.Warn($"Not opening the link: the Windows folder could not be determined ({explorer}).");
-                return false;
-            }
+            if (DesktopShell.ShellExecuteAsDesktopUser(url)) return true;
+
+            // Fallback: never launch the address from this elevated process. Copy it instead.
+            bool copied = false;
+            try { Clipboard.SetText(url); copied = true; }
+            catch (Exception ex) { Log.Warn($"Could not copy the link to the clipboard: {ex.Message}"); }
+            Log.Info($"Link not opened (no desktop shell available); {(copied ? "copied to the clipboard" : "shown to the user")}: {url}");
             try
             {
-                Process.Start(new ProcessStartInfo(explorer, url) { UseShellExecute = true });
-                return true;
+                MessageBox.Show(Ui.L(copied ? "Msg_Link_Copied" : "Msg_Link_Not_Opened", url),
+                    AppInfo.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
             }
-            catch (Exception ex)
-            {
-                Log.Warn($"Could not open link: {ex.Message}");
-                return false;
-            }
+            catch { }
+            return false;
         }
 
         public static void OpenDonatePage()

@@ -146,6 +146,8 @@
     <sys:String x:Key="Donate_Button">Invítame un café</sys:String>
     <sys:String x:Key="Donate_Menu">Apoyar X3D Core Pinner (Buy Me a Coffee)</sys:String>
     <sys:String x:Key="Donate_Hint">X3D Core Pinner es gratis. Si te ayuda, un café lo mantiene vivo. Se abre en tu navegador.</sys:String>
+    <sys:String x:Key="Msg_Link_Copied">No se pudo abrir tu navegador de forma segura desde aquí, así que se copió la dirección. Pégala en tu navegador: {0}</sys:String>
+    <sys:String x:Key="Msg_Link_Not_Opened">No se pudo abrir tu navegador de forma segura desde aquí. Escribe esta dirección en tu navegador: {0}</sys:String>
     <sys:String x:Key="Donate_Tip">X3D Core Pinner es gratis. Si te ayuda, un café lo mantiene vivo. Abre buymeacoffee.com en tu navegador.</sys:String>
     <sys:String x:Key="Notif_Restored_Body">{0} app(s) en segundo plano que quedaron en el CCD de frecuencia en la ejecución anterior volvieron a sus núcleos originales.</sys:String>
     <sys:String x:Key="Notif_Protection_Active">Protección activa</sys:String>

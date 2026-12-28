@@ -1270,13 +1270,26 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
               && tray.IndexOf("menu.Items.Add(donate);", StringComparison.Ordinal) < tray.IndexOf("menu.Items.Add(exit);", StringComparison.Ordinal)
               && tray.Contains("menu.Items.Add(donate);"), "Donate: tray item just above Exit");
         // Every external page goes through the allowlist and explorer.exe by absolute path; no raw URL Process.Start.
-        Check(browser.Contains("if (!ExternalLinks.IsAllowed(url))") && browser.Contains("new ProcessStartInfo(explorer, url)")
-              && browser.Contains("string explorer = ExplorerPath;") && browser.Contains("Environment.SpecialFolder.Windows"), "Links: Browser.Open checks the allowlist and starts explorer.exe by absolute path");
+        // v1.5.1 live test: "explorer.exe <url>" from the elevated app gave an ELEVATED browser. Links now go only
+        // through the running desktop shell (IShellDispatch2.ShellExecute); on failure the address is copied, never launched here.
+        string shell = File.ReadAllText(Path.Combine(ui, "Services", "DesktopShell.cs"));
+        int allow = browser.IndexOf("if (!ExternalLinks.IsAllowed(url))", StringComparison.Ordinal);
+        int hand = browser.IndexOf("if (DesktopShell.ShellExecuteAsDesktopUser(url)) return true;", StringComparison.Ordinal);
+        Check(allow >= 0 && hand > allow && !browser.Contains("Process.Start") && !browser.Contains("ProcessStartInfo")
+              && browser.Contains("Clipboard.SetText(url)"),
+              "Links: Browser.Open = allowlist, then desktop-shell handoff; no launch from the elevated app (clipboard fallback)");
+        Check(shell.Contains("SWC_DESKTOP = 8") && shell.Contains("SID_STopLevelBrowser") && shell.Contains("\"ShellExecute\"")
+              && shell.Contains("QueryActiveShellView") && shell.Contains("GetItemObject(SVGIO_BACKGROUND")
+              && !shell.Contains("Process.Start"), "Links: DesktopShell opens through the desktop's IShellDispatch2 (Explorer's process)");
+        // Keyboard (v1.5.1 live test step 8): nav = one Tab stop, visible focus ring on themed controls.
+        string theme = File.ReadAllText(Path.Combine(ui, "Themes", "Dark.xaml"));
+        Check(theme.Contains("IsItemsHost=\"True\"") && theme.Contains("KeyboardNavigation.TabNavigation=\"Once\"")
+              && System.Text.RegularExpressions.Regex.Matches(theme, "Property=\"FocusVisualStyle\" Value=\"\\{StaticResource FocusRing\\}\"").Count >= 6,
+              "Keyboard: nav is one Tab stop and themed controls show the focus ring");
         Check(mwCs.Contains("Browser.Open(e.Uri.AbsoluteUri);") && !mwCs.Contains("ProcessStartInfo(ExplorerPath, e.Uri"),
               "Links: About repository link goes through Browser.Open");
         // Review D-02: never a bare explorer.exe (empty Windows folder) - links AND the folder buttons fail closed.
-        Check(browser.Contains("Path.IsPathFullyQualified(path)") && browser.Contains("if (!ExplorerPathIsSafe(explorer))")
-              && browser.Contains("new ProcessStartInfo(explorer, url)")   // review N-01: launch the validated value
+        Check(browser.Contains("Path.IsPathFullyQualified(path)")
               && mwCs.Contains("if (!Browser.ExplorerPathIsSafe(explorer))") && !mwCs.Contains("private static string ExplorerPath"),
               "Links: explorer.exe must be a fully qualified path (links and Open folder)");
         // Review S-05: an analysis error after Stop is a stop (CSV deleted), not a failure.
