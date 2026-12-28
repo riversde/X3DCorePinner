@@ -505,6 +505,42 @@ gateT.Set();
 Check(WaitFor(() => engT.IsRunning && engT.State == EngineState.Protecting), "M5a: queued start runs after the stop finishes");
 engT.Stop();
 
+// #42: a Stop() that lands between the queued restart's decision and its Start() must win (protection stays off).
+{
+    var src42 = new FakeSource();
+    src42.Add(30, 1, "Game", ALL); src42.Add(10, 1, "chrome", ALL);
+    var gate42 = new ManualResetEventSlim(true);
+    src42.OnSetAffinity = (pid, mask) => { if (mask == ALL) gate42.Wait(); };
+    var eng42 = new PinningEngine(topo, chromeCfg, src42, null) { GameSettleDelay = TimeSpan.Zero, StopTimeout = TimeSpan.FromMilliseconds(100) };
+    eng42.Start();
+    Check(WaitFor(() => eng42.State == EngineState.Protecting), "#42 setup: protecting");
+    gate42.Reset();
+    eng42.Stop();                       // times out: the old loop is still restoring
+    eng42.Start();                      // queued behind it
+    var hookEntered = new ManualResetEventSlim(false);
+    var stopperRunning = new ManualResetEventSlim(false);
+    var stopDone = new ManualResetEventSlim(false);
+    bool stopperStarted = false;
+    eng42.AfterRestartDecisionForTests = () =>
+    {
+        eng42.AfterRestartDecisionForTests = null;
+        hookEntered.Set();
+        var stopper = new Thread(() => { stopperRunning.Set(); eng42.Stop(); stopDone.Set(); }) { IsBackground = true };
+        stopper.Start();
+        stopperStarted = stopperRunning.Wait(5000);   // the concurrent Stop() thread runs before Start() may
+        // Old code (Start outside the lock): Stop() completes within this wait (nothing blocks it), then
+        // Start() turns protection back on. Fixed code: Stop() blocks on the lifecycle lock, the wait times
+        // out, and Stop() then stops the new loop. A generous wait keeps scheduler delays from masking the bug.
+        stopDone.Wait(3000);
+    };
+    gate42.Set();                       // the old loop finishes -> queued restart fires
+    Check(hookEntered.Wait(10000) && WaitFor(() => Volatile.Read(ref stopperStarted)) && stopDone.Wait(10000),
+          "#42 setup: restart decision reached, concurrent Stop() ran and finished");
+    Check(WaitFor(() => !eng42.IsRunning && eng42.State == EngineState.Paused) && !eng42.IsActive && src42[10].Mask == ALL,
+          "#42: Stop() racing with a queued restart wins - engine ends Paused, apps restored");
+    eng42.Stop();
+}
+
 // ---- Round 3 (final review)
 var bgCfg = new AppConfig { Games = new() { "game.exe" }, BackgroundApps = new() { "chrome.exe", "discord.exe" } };
 bgCfg.Normalize();
@@ -1304,6 +1340,46 @@ Check(firedVg && (eVg.CurrentGame ?? "").Contains("other", StringComparison.Ordi
         Check(pms.Contains("if (result.Started)") && pms.Contains("StopSession(presentMonExe)"),
               "PresentMon capture: trace session is stopped only if PresentMon was actually started");
     }
+}
+
+// #41: every PresentMon command line uses OUR session name, so starting (--stop_existing_session) and the
+// cleanup (--terminate_existing_session) can never touch another tool's default "PresentMon" session.
+{
+    var sets = PresentMonService.CaptureArgSets("game.exe", @"C:\r\x.csv", 30);
+    string own = "--session_name " + PresentMonService.SessionName + " ";
+    Check(sets.Length == 2 && sets.All(a => a.StartsWith(own, StringComparison.Ordinal))
+          && (PresentMonService.StopSessionArgs + " ").StartsWith(own, StringComparison.Ordinal)
+          && PresentMonService.StopSessionArgs.Contains("--terminate_existing_session")
+          && sets[0].Contains("--stop_existing_session"),
+          "#41: capture and cleanup command lines all name our own ETW session");
+    Check(!string.Equals(PresentMonService.SessionName, "PresentMon", StringComparison.OrdinalIgnoreCase)
+          && System.Text.RegularExpressions.Regex.IsMatch(PresentMonService.SessionName, "^[A-Za-z0-9_]+$"),
+          "#41: session name differs from PresentMon's default (case-insensitive) and needs no quoting");
+    string pmSrc = File.ReadAllText(Path.Combine(AppContext.BaseDirectory.Split(new[] { "tests" }, StringSplitOptions.None)[0], "src", "X3DCorePinner.Core", "PresentMonService.cs"));
+    int pmRuns = System.Text.RegularExpressions.Regex.Matches(pmSrc, @"ProcessRunner\.Run\(presentMonExe,").Count;
+    Check(pmRuns == 2 && pmSrc.Contains("ProcessRunner.Run(presentMonExe, args,") && pmSrc.Contains("ProcessRunner.Run(presentMonExe, StopSessionArgs,")
+          && !pmSrc.Contains("\"--terminate_existing_session\""),
+          "#41: PresentMon is only ever started with those command lines");
+}
+
+// #42: every exit path (ExitApp, OnExit, Windows sign-out / shutdown) sets the "exiting" intent BEFORE
+// cancelling a capture / stopping the engine, and nothing turns protection back on once it is set.
+// Sign-out is an exit: WPF calls Shutdown() itself when SessionEnding is not cancelled (review R-01).
+{
+    string appSrc = File.ReadAllText(Path.Combine(AppContext.BaseDirectory.Split(new[] { "tests" }, StringSplitOptions.None)[0], "src", "X3DCorePinner", "App.xaml.cs"));
+    string Body(string sig) { int i = appSrc.IndexOf(sig, StringComparison.Ordinal); return i < 0 ? "" : appSrc.Substring(i, Math.Min(1500, appSrc.Length - i)); }
+    static bool Before(string s, string a, string b) { int ia = s.IndexOf(a, StringComparison.Ordinal), ib = s.IndexOf(b, StringComparison.Ordinal); return ia >= 0 && ib > ia; }
+    string onExit = Body("protected override void OnExit(");
+    string onEnd = Body("protected override void OnSessionEnding(");
+    string toggle = Body("public void ToggleProtection()");
+    Check(Before(onExit, "_exiting = true;", "CancelFrameAnalysis()") && Before(onExit, "_exiting = true;", "Engine?.Stop()"),
+          "#42: OnExit marks exiting before cancelling the capture and stopping the engine");
+    Check(Before(onEnd, "_exiting = true;", "CancelFrameAnalysis()") && Before(onEnd, "CancelFrameAnalysis()", "Engine?.Stop()")
+          && !onEnd.Contains("e.Cancel"),
+          "#42: a Windows sign-out / shutdown is an exit: exiting set, capture cancelled, engine stopped; never vetoed");
+    Check(Before(toggle, "if (_exiting) return;", "Engine.Start()"), "#42 R-03: no pause/resume toggle once the app is exiting");
+    Check(appSrc.Contains("public bool IsExiting => _exiting;") && !appSrc.Contains("WM_ENDSESSION") && !appSrc.Contains("_sessionEnding"),
+          "#42 R-01: no cancelled-sign-out watcher (unreachable: WPF has already shut down)");
 }
 
 // Review S-01: a run stopped before launch reports Started=false, so no session cleanup runs for it.

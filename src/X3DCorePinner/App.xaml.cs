@@ -66,6 +66,10 @@ namespace X3DCorePinner
         /// <summary>Result of crash recovery at this start, shown on the dashboard until dismissed (null = none).</summary>
         public string? RecoveryMessage { get; set; }
         public TrayService Tray { get; private set; } = null!;
+        /// <summary>
+        /// True once the app is closing for good: ExitApp, OnExit or a Windows sign-out / shutdown (#42).
+        /// Flows that would turn protection back on (A/B test, pause/resume toggle) check this and stop.
+        /// </summary>
         public bool IsExiting => _exiting;
 
         protected override void OnStartup(StartupEventArgs e)
@@ -458,6 +462,7 @@ namespace X3DCorePinner
 
         public void ToggleProtection()
         {
+            if (_exiting) return;   // #42 review R-03: a queued tray/hotkey action must not restart protection while exiting
             if (Engine.State == EngineState.Unsupported) return;
             if (!Engine.IsActive && !EnsureOwnership()) return;
             if (ExclusiveOperation != null)
@@ -623,6 +628,7 @@ namespace X3DCorePinner
         protected override void OnExit(ExitEventArgs e)
         {
             if (_smoke) e.ApplicationExitCode = _smokeFailed ? 3 : _smokeExitCode;
+            _exiting = true;   // #42: set on this path too (Shutdown() not coming from ExitApp), before cancelling
             try { _window?.CancelFrameAnalysis(); } catch { }
             try { Engine?.Stop(); } catch { }
             try { DriverHealth?.Dispose(); } catch { }
@@ -644,7 +650,15 @@ namespace X3DCorePinner
 
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
         {
-            // Windows sign-out / shutdown: restore affinities before processes are killed.
+            // Windows sign-out / shutdown. WPF calls Shutdown() right after this returns (unless an app
+            // cancels the event, which we never do: it would veto the user's sign-out) - see dotnet/wpf
+            // Application.WmQueryEndSession. So this IS an exit, even if the sign-out is cancelled later.
+            // #42: mark exiting FIRST (a cancelled A/B test must not turn protection back on), stop a running
+            // capture (no PresentMon left behind), then restore affinities before processes are killed.
+            // Config.EngineEnabled is not changed: protection starts as usual at the next start.
+            _exiting = true;
+            Log.Info($"Windows is ending the session ({e.ReasonSessionEnding}) - X3D Core Pinner closes: stopping any capture and restoring all pinned processes.");
+            try { _window?.CancelFrameAnalysis(); } catch { }
             try { Engine?.Stop(); } catch { }
             base.OnSessionEnding(e);
         }

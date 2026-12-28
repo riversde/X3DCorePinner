@@ -154,6 +154,8 @@ public sealed class PinningEngine : IDisposable
     private long _sessionGen;
     // Start() was called while the previous loop was still shutting down: start again once it ends.
     private bool _restartWhenStopped;
+    /// <summary>Test hook (#42): runs in the queued restart after the decision, right before Start().</summary>
+    internal Action? AfterRestartDecisionForTests;
     private bool _recoveryPendingWarned;
 
     private AppConfig _config;
@@ -274,13 +276,16 @@ public sealed class PinningEngine : IDisposable
                     Log.Info("Protection is still shutting down from the last pause; it turns back on as soon as that finishes.");
                     _loop.ContinueWith(_ =>
                     {
-                        bool again;
+                        // #42: decide AND restart under _life (Monitor is re-entrant, Start() takes it again).
+                        // A Stop() racing with this either runs first (clears the flag: no restart) or
+                        // waits for the lock and then stops the new loop - it can never be overridden.
                         lock (_life)
                         {
-                            again = _restartWhenStopped;
+                            if (!_restartWhenStopped) return;
                             _restartWhenStopped = false;
+                            AfterRestartDecisionForTests?.Invoke();
+                            Start();
                         }
-                        if (again) Start();
                     }, TaskScheduler.Default);
                 }
                 return;
